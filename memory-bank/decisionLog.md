@@ -1,3 +1,17 @@
+[2026-11-16 21:57:00] - Optimisation des règles Antigravity et indexation projet
+- Décision : Créer `.antigravityignore` et compacter les règles `.agents/rules/` (`codingstandards.md`, `v5.md`, `prompt-injection-guard.md`, `skills-integration.md`, `test-strategy.md`) pour éliminer l'alerte « You have exceeded the maximum token limit for this file ».
+- Motivation : L'IDE Antigravity applique un seuil spécifique (~750 mots / ~5,5 Ko). Plusieurs règles dépassaient largement ce seuil (jusqu'à 11,7 Ko), créant une surcharge de contexte `always_on` de 42,8 Ko à chaque tour d'interaction.
+- Implémentation :
+  1. `.antigravityignore` : exclusion des caches (.git, .mypy_cache, .pytest_cache, instance, pycache, debug).
+  2. `.agents/rules/codingstandards.md` : élimination des redondances avec `AGENTS.md` (passé de 11,0 Ko à 3,8 Ko / 457 mots).
+  3. `.agents/rules/v5.md` : fusion des sections §1 et §3 et synthèse des outils (passé de 11,7 Ko à 2,6 Ko / 349 mots).
+  4. `.agents/rules/prompt-injection-guard.md` : synthèse des protections et renvoi à AGENTS.md §7 (passé de 9,6 Ko à 2,6 Ko / 342 mots).
+  5. `.agents/rules/skills-integration.md` : conversion des 18 sections répétitives en matrice Markdown compacte (passé de 9,4 Ko à 4,2 Ko / 433 mots).
+  6. `.agents/rules/test-strategy.md` : rationalisation des perspectives et notes (passé de 5,8 Ko à 2,4 Ko / 347 mots).
+  7. `.agents/workflows/enhance*.md` : ajout de la référence à `test-strategy.md`.
+- Implication : 100% des règles sont sous 4,8 Ko (< 610 mots), disparition définitive des alertes de token limit, réduction de 67% de l'empreinte sur les règles modifiées et zéro régression normative.
+- Validation : 326 passed, 1 skipped ; `git diff --check` OK ; `wc -l -w -c .agents/rules/*.md` confirme 100% < 4,8 Ko.
+
 [2026-11-10 00:13:54] - Historique : affichage du mode de climatisation
 - Décision : Ajouter `assumed_aircon_mode` aux métadonnées de `state_history` et afficher `ON · Fan` / `ON · Heat` dans le badge, avec fallback sur `last_action` pour les anciennes lignes.
 - Motivation : `assumed_aircon_power` ne décrit que l'alimentation ; le mode Fan/Heat était encodé dans `last_action` et invisible dans le tableau, ce qui laissait croire que la clim chauffait en mode Fan.

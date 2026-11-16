@@ -1,5 +1,16 @@
 # Contexte Actif
 
+## Session 2026-11-16 — Optimisation règles Antigravity et indexation projet
+- **[2026-11-16 21:57:00] - Élimination définitive des alertes de token limit IDE et réduction de 67% d'empreinte** :
+  - `.antigravityignore` créé à la racine : exclusions `.git/`, `.mypy_cache/`, `.pytest_cache/`, `instance/`, `__pycache__/`, `debug/`.
+  - `.agents/rules/codingstandards.md` : allégé des redondances avec `AGENTS.md` (passé de 11,0 Ko / 1367 mots à 3,8 Ko / 457 mots).
+  - `.agents/rules/v5.md` : fusion des sections §1 et §3 et synthèse des flux/outils (passé de 11,7 Ko / 1574 mots à 2,6 Ko / 349 mots).
+  - `.agents/rules/prompt-injection-guard.md` : condensation et renvoi à AGENTS.md §7 (passé de 9,6 Ko / 1309 mots à 2,6 Ko / 342 mots).
+  - `.agents/rules/skills-integration.md` : conversion du catalogue verbeux en matrice Markdown concise (passé de 9,4 Ko / 983 mots à 4,2 Ko / 433 mots).
+  - `.agents/rules/test-strategy.md` : rationalisation des perspectives et notes (passé de 5,8 Ko / 819 mots à 2,4 Ko / 347 mots).
+  - `.agents/workflows/enhance.md` & `enhance_complex.md` : ajout de la référence à `test-strategy.md` sous `# CONTRAINTES & STANDARDS`.
+  - Bilan métrique : 100% des règles sous 4,8 Ko (< 610 mots), zéro perte normative, suite de tests au vert (**326 passed, 1 skipped**).
+
 ## Session 2026-11-04 — Alignement docs always-on (AGENTS.md / codingstandards.md)
 - **[2026-11-04 16:24:55] - Mise en cohérence des règles avec le code** :
   - `AGENTS.md` : clés `app.extensions`, `ResilientStore`/`STORE_RUNTIME_FALLBACK`, cascade scènes → commandes, SSRF `SwitchBotClient.base_url`, `_safe_*`, `run_worker.py`, polling adaptatif, règles `.agents/rules`.

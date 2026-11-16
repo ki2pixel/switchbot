@@ -56,6 +56,7 @@ Tu transformes une demande complexe en une stratégie d'exécution multi-étapes
 
 # CONTRAINTES
 - Respecter codingstandards.md
+- Respecter test-strategy.md (si tests impliqués)
 - Ne pas casser l'architecture existante
 - Utiliser uniquement les skills activés
 ```

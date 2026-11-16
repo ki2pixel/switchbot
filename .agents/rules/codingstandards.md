@@ -6,117 +6,35 @@ globs:
 
 # SwitchBot Dashboard v2 – AI Coding Standards
 
-## Tech Stack
-- **Backend** : Flask 2.x/3.x + APScheduler, services injectés via `app.extensions` (`settings_store`, `state_store`, `switchbot_client`, `automation_service`, `scheduler_service`, `quota_tracker` ; `history_service` si PostgreSQL). Sécurisé via `Flask-WTF` (CSRF) et `Flask-Limiter` (Rate Limiting).
-- **Stockage** : `PostgresStore` (prioritaire) via `psycopg_pool`, `JsonStore` en secours **hors production**. En production, `ResilientStore` alerte et laisse répondre `503` par défaut (`STORE_RUNTIME_FALLBACK=false`). Le backend `redis` est retiré : `STORE_BACKEND=redis` est refusé en production et retombe sur JSON sinon.
-- **Frontend** : Templates Jinja, assets offline-first depuis `static/vendor`, Chart.js avec décimation LTTB, loaders obligatoires.
-- **Tests** : `source /mnt/venv_ext4/venv_switchbot/bin/activate && python -m pytest`, objectif 85 %+ (actuellement ~86 % sur `switchbot_dashboard/`) avec focus automation/history/quota/scheduler (`docs/ops/testing-strategy.md`).
+Ce document complète `AGENTS.md` (règle racine) avec les standards d'implémentation stricts du projet.
 
-## AI Skill Usage
-- **Skills locaux en premier** : charger le skill pertinent depuis `.agents/skills/` (catalogue et déclencheurs : `.agents/rules/skills-integration.md`).
-- **Skills globaux** (`~/.agents/skills` ou `~/.claude/skills`) uniquement si aucun équivalent local.
-- **Escalade** : local → global ; ignorer tout skill artistique hors périmètre produit.
+## 1. Code Style & Architecture
+- **Python** : `from __future__ import annotations` obligatoire, typage strict et retours explicites. Ordre PEP 8 (stdlib → tierces → local).
+- **Fonctions** : Responsabilité unique. Validation systématique des entrées via `_safe_bool/_safe_int/_safe_float` (`utils.py`, alias `_as_*` dans `routes.py`) plutôt que `request.form` brut.
+- **Hygiène** : Nommage explicite (`meter_device_id`, `assumed_aircon_power`). Commentaires expliquant le *pourquoi* ; suppression immédiate du code mort.
+- **Skills** : Toujours prioriser les skills locaux (`.agents/skills/`) selon la matrice de `skills-integration.md`. Règle documentation : appliquer `.agents/skills/documentation/SKILL.md`.
 
-## Code Style
-- `from __future__ import annotations` + typage strict + retours explicites sur les APIs publiques.
-- Ordre d’imports PEP 8 (stdlib → libs tierces → modules locaux).
-- Fonctions à responsabilité unique ; utiliser `_safe_bool/_safe_int/_safe_float` (`utils.py`, alias `_as_*` dans `routes.py`) plutôt que `request.form` brut.
-- Les commentaires expliquent le *pourquoi* ; supprimer immédiatement le code mort/commenté.
-- Nommage descriptif (`meter_device_id`, `assumed_aircon_power`).
+## 2. Sécurité & Défense
+- **XSS** : Interdiction d'`innerHTML` pour données dynamiques ; utiliser `textContent`, `createElement()` ou templates Jinja sécurisés.
+- **Timing Attacks** : Comparaisons à temps constant via `hmac.compare_digest` (mot de passe d'accès, token `STATE_DEBUG_TOKEN`).
+- **SSRF** : Validation stricte de `SwitchBotClient.base_url` (HTTPS seul, pas de credentials, blocage IP privées/locales/loopback/multicast).
+- **CSRF** : Protection systématique via `Flask-WTF` et injection automatique sur fetch/XHR.
 
-## Security
-- **XSS Prevention** : Éviter `innerHTML` pour l'injection de contenu dynamique. Utiliser `textContent`, `createElement()`, ou des bibliothèques de templating sécurisées.
-- **Input Validation** : Valider toutes les entrées utilisateur côté serveur avec les fonctions `_safe_*` (alias `_as_*` dans `routes.py`).
-- **Secrets Management** : Jamais de clés API ou mots de passe en dur. Utiliser exclusivement les variables d'environnement.
-- **SSRF Defense** :
-  - ✅ Validation stricte de `SwitchBotClient.base_url` : HTTPS obligatoire, credentials/fragments/query interdits.
-  - ✅ Blocage explicite des hostnames locaux et des IP privées, loopback, link-local, réservées ou multicast.
-- **Timing Attacks** :
-  - ✅ Comparaisons à temps constant (`hmac.compare_digest`) pour le mot de passe de connexion et le token `STATE_DEBUG_TOKEN`.
+## 3. Backend & Base de Données
+- **Stores & Failover** : `PostgresStore` enveloppé par `ResilientStore`. Failover vers `JsonStore` autorisé uniquement hors production ou si `STORE_RUNTIME_FALLBACK=true`. Redis est définitivement retiré.
+- **Pool PostgreSQL** : Gestion explicite des transactions via `with self.pool.connection() as conn:` pour garantir la libération immédiate.
+- **Cascade Aircon** : `extract_aircon_scenes` normalise (`winter`, `summer`, `fan`, `off`). Cascade : scène (`_trigger_scene`) → fallback direct (`_send_aircon_setall` / `_send_aircon_off`). Idempotence OFF stricte avant planification d'off-repeat.
+- **Scheduler** : Polling adaptatif (`in_window`, `warmup`, `idle`, `pending_off_repeat`, `fixed`). Reschedule obligatoire après chaque mutation de settings.
+- **History & Quotas** : `HistoryService` actif si Postgres primaire (rétention `HISTORY_RETENTION_HOURS`, nettoyage horaire). `ApiQuotaTracker` surveille chaque appel SwitchBot.
 
-## Project Structure (rappel)
-| Zone | Rôle |
-| --- | --- |
-| `app.py` | Bootstrap Flask via `switchbot_dashboard.create_app()` |
-| `switchbot_dashboard/__init__.py` | Wiring stores/services/scheduler & premier poll meter |
-| `switchbot_dashboard/automation.py` | Boucle métier, cascade scènes → commandes directes, enregistrement history |
-| `switchbot_dashboard/aircon.py` | Normalisation des scènes aircon (`winter`, `summer`, `fan`, `off`) |
-| `switchbot_dashboard/store_resilience.py` | `ResilientStore` : comptage d'échecs, alerte et bascule conditionnelle |
-| `switchbot_dashboard/utils.py` | Helpers `_safe_int`, `_safe_bool`, `_safe_float`, timezone et ISO |
-| `run_worker.py` | Worker autonome pour exécuter le scheduler hors du service web |
-| `switchbot_dashboard/routes.py` | Routes UI, validation formulaire, actions manuelles |
-| `switchbot_dashboard/static/` | Assets offline-first (Bootstrap, FontAwesome, loaders, history) |
-| `switchbot_dashboard/templates/*.html` | Pages dark glassmorphism + bottom navigation |
+## 4. Frontend & UX Standards
+- **Offline-First** : 100% des assets (Bootstrap, FontAwesome, Chart.js, Space Grotesk) dans `static/vendor`. Zéro CDN.
+- **Loaders** : Attribut `data-loader` obligatoire sur tout bouton/lien réseau ou formulaire (`static/js/loaders.js`, failsafe 15s, `aria-busy`).
+- **SPA Router** : Interception par `spa-router.js` sans rechargement complet (`window.location.reload()` proscrit). Ré-exécution des scripts de page et re-liaison explicite des listeners DOM. Scripts inline : `data-spa-inline` + nonce CSP.
+- **Graphiques** : Chart.js responsive avec décimation LTTB obligatoire.
 
-## Backend Patterns
-### Store Selection & Failover
-- `PostgresStore` par défaut, enveloppé par `ResilientStore` (`current_app.extensions["settings_store"|"state_store"]`).
-- Sur incident Postgres (pool KO, SSL, timeout), `ResilientStore` compte les échecs, log `[store] CRITICAL` au 3e (`STORE_FAILURE_THRESHOLD`) et bascule vers `JsonStore` uniquement si autorisé (hors production ou `STORE_RUNTIME_FALLBACK=true`) ; sinon les routes répondent `503`.
-- Redis est retiré : aucun client Redis n'est instancié ; `STORE_BACKEND=redis` est refusé en production et retombe sur JSON hors production.
-
-### PostgreSQL Pool Management
-- ✅ Manipuler explicitement les contextes de transaction du `psycopg_pool`.
-- ✅ Garantir la libération des connexions (via `with self.pool.connection() as conn:` ou en gérant manuellement `__enter__`/`__exit__`).
-
-### Automation Cascade & Hysteresis
-- Chaque tick (`AutomationService.run_once`) évalue fenêtres, hystérésis, cooldowns, files OFF et applique la cascade scènes → commandes directes.
-- Hors créneaux : respecter l’idempotence (`assumed_aircon_power == "off"`) avant d’orchestrer `_schedule_off_repeat_task`.
-
-### Scènes Aircon
-- `extract_aircon_scenes` (`aircon.py`) normalise les clés `winter`, `summer`, `fan`, `off`. `_trigger_scene` exécute la scène, `_trigger_aircon_action` orchestre le fallback vers `_send_aircon_setall` / `_send_aircon_off`. `_execute_aircon_action` dans `routes.py` est réservé aux actions manuelles.
-
-### Scheduler & Services
-- Services injectés uniques dans `create_app()` (stores, clients, scheduler, automation). Aucun accès direct aux fichiers/clients depuis les blueprints.
-- `SchedulerService` respecte `SCHEDULER_ENABLED`, évite le reloader Flask (`SERVER_SOFTWARE`), gère le polling adaptatif (`in_window`, `warmup`, `idle`, `pending_off_repeat`, `fixed`) et `scheduler_service.reschedule()` doit suivre toute mutation de settings (fenêtres horaires, `poll_interval_seconds`, paramètres d'automatisation). `run_worker.py` permet de découpler le scheduler du service web (`docs/core/deployment.md`).
-- Tout nouveau service doit être ajouté à `app.extensions` avec clé stable + docstring courte pour guider les blueprints.
-
-### History & Quota Tracking
-- `HistoryService` uniquement lorsque le backend primaire de `settings_store` est PostgreSQL ; logguer les erreurs sans faire tomber l’app.
-- Chaque tick enregistre l’état (y compris hors fenêtre horaire et automation désactivée) ; le nettoyage au-delà de `HISTORY_RETENTION_HOURS` (24 h par défaut) est planifié toutes les heures par le scheduler. Quotas API suivis autour de chaque requête.
-
-## Frontend & UX
-- Offline-first strict : Bootstrap/Chart.js/FontAwesome/Space Grotesk servis depuis `static/vendor` (aucun CDN).
-- Templates et CSS séparés (`theme.css` + feuilles spécifiques). Inliner uniquement le CSS critique (LCP).
-- Tous les formulaires, boutons et liens déclenchant une action réseau ou une navigation utilisent `data-loader` + `static/js/loaders.js` avec failsafe 15 s (les actions purement locales, comme la copie d'ID, peuvent s'en passer).
-- **SPA Router & Cycle de vie** :
-  - ✅ Interception des liens `a[data-loader]` par `loaders.js`, navigation déléguée à `spa-router.js` sans rechargement complet du DOM.
-  - ✅ Scripts de page ré-exécutés par `spa-router.js` (IIFE type `settings.js`) ; les scripts inline doivent porter `data-spa-inline` + nonce CSP.
-  - ✅ Re-liaison explicite des écouteurs d'événements lors des transitions de page.
-- **Protection CSRF** :
-  - ✅ Exploitation des intercepteurs globaux Fetch/XHR pour injecter automatiquement le token CSRF sur toute modification d'état, adossé à `Flask-WTF` (`CSRFProtect`).
-- Graphiques : Chart.js `responsive: true` + décimation LTTB, hauteur mobile ≈180 px (`static/css/history.css`), sans `ResizeObserver` dédié.
-- Bottom navigation sticky, icônes seules sur mobile, page `actions.html` pour regrouper les triggers.
-- Toute nouvelle page importe `_footer_nav.html` + `static/js/loaders.js`, fournit labels ARIA, et respecte les tokens glassmorphism (`theme.css`).
-- Pour les snippets complets (quota banner, loaders, tokens CSS), voir `templates/index.html`, `static/js/loaders.js`, `static/css/theme.css`.
-
-## Documentation Updates
-- Chaque fois que vous créez ou modifiez de la documentation (README, docs/, guides Markdown), vous **devez** appliquer la méthodologie définie dans `.agents/skills/documentation/SKILL.md` (TL;DR d'abord, ouverture orientée problème, blocs ❌/✅, tableaux de compromis, Golden Rule). Considérez ce fichier skill comme la checklist de référence avant toute rédaction.
-
-## Testing & Quality
-- Commande canonique : `source /mnt/venv_ext4/venv_switchbot/bin/activate && python -m pytest` (≥85 %).
-- Cas critiques : bascule Postgres↔JsonStore, quotas API (429), cascade scènes → commandes, batch HistoryService + rendu Chart.js, résilience scheduler (`reschedule()` lorsque store indisponible).
-- Hygiène logs : préfixes `[scheduler]`, `[api]`, `[history]`, `[store]`; jamais de secrets en clair.
-- Ajouter un test ciblé pour chaque nouvelle validation `_safe_*` / `_as_*` ou service injecté (fixtures prêtes dans `tests/`).
-
-## Anti-Patterns
-1. IO direct (jamais de `open()` sur config/state) : utiliser les stores.
-2. POST/actions sans loaders → régression UX.
-3. Dépendances CDN → viole l’offline-first.
-4. Commandes de scène sans fallback direct (scène → direct) → perte de quota/observabilité.
-5. ❌ Utiliser `window.location.reload()` ou des balises `<a href="...">` standards forçant le rafraîchissement au lieu de s'intégrer au SPA Router.
-6. ❌ Omettre les en-têtes CSRF sur les appels asynchrones personnalisés.
-7. ❌ Utiliser des context managers invalides ou implicites sur le pool `psycopg_pool` sans garantir la libération des connexions.
-
-## Error Handling
-- **Logging Obligatoire** : Jamais d'exceptions silencieuses (`except Exception: pass`). Toujours logger les erreurs avec contexte.
-- **Gestion Défensive** : Attraper les exceptions spécifiques plutôt que `Exception` général, mais logger toujours.
-- **Fail-Safe UX** : En cas d'erreur API, retourner des données vides plutôt que planter l'interface (pattern appliqué dans les routes history).
-
-## Common Tasks
-- **Pytest** : `source /mnt/venv_ext4/venv_switchbot/bin/activate && python -m pytest`, viser ≥85 % (voir `docs/ops/testing-strategy.md`).
-- **Action Scène** : configurer la page `/reglages` (POST `/settings`), valider via `_as_*`, déployer, vérifier `_execute_aircon_action` + flashs UI.
-- **Bouton avec loader** : ajouter `data-loader`, importer `static/js/loaders.js`, tester overlay + failsafe 15 s + `aria-busy`.
-- **Diagnostic automation** : lire `state_store`, analyser logs `[automation]`, vérifier snapshot et job de cleanup HistoryService si Postgres actif.
-
----
-Utiliser ce fichier comme source Always-On : il capture les décisions d’architecture critiques, rappelle les pièges et référence les fichiers canoniques.
+## 5. Anti-Patrons & Gestion d'Erreurs
+- ❌ **Anti-patrons** : I/O direct (`open()` sur settings/state), actions POST sans `data-loader`, balises `<a href>` cassant la SPA, secrets en dur, exceptions silencieuses (`except Exception: pass`).
+- ✅ **Logging** : Préfixer obligatoirement par domaine : `[scheduler]`, `[store]`, `[api]`, `[automation]`, `[history]`. Jamais de secrets en clair.
+- ✅ **Résilience UI** : En cas d'erreur API, retourner un conteneur vide plutôt que de faire crasher l'interface.
+- ✅ **Tests** : Commande canonique : `source /mnt/venv_ext4/venv_switchbot/bin/activate && python -m pytest` (objectif ≥85%).

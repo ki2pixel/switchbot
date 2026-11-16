@@ -1,0 +1,39 @@
+# Git & version control
+.git/
+
+# Python cache & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+instance/
+venv/
+env/
+.venv/
+
+# Local runtime state & secrets
+config/settings.json
+config/state.json
+.env
+.env.*
+*.secret
+
+# IDE & tool cache
+.idea/
+.vscode/
+.zenflow/
+.commandcode/
+
+# Heavy non-source & build assets
+node_modules/
+*.map
+dist/
+build/
+*.tar.gz
+*.zip
+
+# Debug dumps
+debug/
+

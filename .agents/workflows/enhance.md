@@ -44,6 +44,7 @@ Affiche uniquement ce bloc. Si tu écris du texte en dehors, tu as échoué.
 
       # CONTRAINTES & STANDARDS
       - Respecter codingstandards.md
+      - Respecter test-strategy.md (si tests impliqués)
       - Ne pas casser l'architecture existante
       - [Contrainte spécifique issue des règles lues]
       ```
