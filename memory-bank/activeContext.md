@@ -1,5 +1,18 @@
 # Contexte Actif
 
+## Session 2026-12-12 — Incident Render Free et séparation liveness/readiness
+- **[2026-12-12 17:24:28] - Diagnostic confirmé de l’incident UptimeRobot du 11 décembre 2026** :
+  - Incident **15:27:19–15:57:47 UTC** (30 min 28 s) ; réponse `503` avec `X-Render-Routing: hibernate-wake-error`, sans `X-Render-Origin-Server: gunicorn`, sans `Content-Type: application/json`.
+  - Log Render : `SIGTERM` à **15:24:12**, silence applicatif de 33 min, nouvelle instance à **15:56:54**, boot à **15:57:10**, réveil par Firefox à **15:57:13**, premier `HEAD /healthz` 200 à **15:57:48**.
+  - API Render : service `srv-d7b8s5c50q8c7391rph0`, plan **free**, région **virginia**, `suspended: not_suspended`, `suspenders: []`, **`healthCheckPath: ""`**, dernier deploy **2026-11-16**, aucun deploy le 11 déc.
+  - UptimeRobot : monitor **HTTP(s) HEAD** sur `/healthz`, intervalle **5 min**, localisation North America ; les HEAD ne maintiennent pas le service éveillé (dernier HEAD à 15:21:30, soit 2 min 42 s avant le `SIGTERM`).
+  - Billing : **256,28 h / 750 h**, 1 service ; quota non épuisé, suspension exclue.
+  - Statut Render : opérationnel, aucun incident publié le 11 déc.
+  - Code : branche `fix/healthz-liveness-readiness`, commit `0a23177` ; `/healthz` devient une liveness statique sans dépendance, `/readyz` reprend la readiness profonde (PostgreSQL/stores/scheduler), `Cache-Control: no-store` sur les deux.
+  - Tests : **328 passed, 1 skipped** ; `ruff check switchbot_dashboard tests` OK.
+  - Docs : ajout du runbook `docs/ops/render-hibernation-runbook.md` et alignement de `docs/core/deployment.md`, `docs/core/configuration.md`, `docs/ops/troubleshooting.md`, `docs/architecture/storage-layer.md`, `docs/architecture/quota-management.md`, `docs/ops/testing-strategy.md`, `docs/guides/monitoring-dashboard.md`.
+  - Reste à faire : push/PR, déploiement, configurer `healthCheckPath=/healthz` sur Render, passer UptimeRobot en **Keyword GET** sur `/healthz` (mot-clé `"status": "ok"`), vérifier >15 min sans `SIGTERM`/nouvelle instance. Si le free ne tient pas, passer en Starter.
+
 ## Session 2026-11-16 — Optimisation règles Antigravity et indexation projet
 - **[2026-11-16 21:57:00] - Élimination définitive des alertes de token limit IDE et réduction de 67% d'empreinte** :
   - `.antigravityignore` créé à la racine : exclusions `.git/`, `.mypy_cache/`, `.pytest_cache/`, `instance/`, `__pycache__/`, `debug/`.
