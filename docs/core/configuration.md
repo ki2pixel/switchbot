@@ -231,7 +231,15 @@ Les fenêtres horaires sont évaluées dans le fuseau configuré :
 
 ## Monitoring et dépannage
 
-### Health check `/healthz`
+### Health checks `/healthz` et `/readyz`
+
+- `GET /healthz` : **liveness** statique, sans dépendance. Réponse :
+
+```json
+{"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
+```
+
+- `GET /readyz` : **readiness** profonde. Réponse :
 
 ```json
 {
@@ -245,11 +253,11 @@ Les fenêtres horaires sont évaluées dans le fuseau configuré :
   "store_degraded": false,
   "active_store_backend": "postgres",
   "store_fallback_enabled": false,
-  "timestamp_utc": "2026-11-04T14:30:05Z"
+  "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
 ```
 
-Les compteurs de quota ne sont pas exposés par `/healthz` ; consultez la page `/quota` ou l'endpoint de debug protégé.
+Les compteurs de quota ne sont pas exposés par `/readyz` ; consultez la page `/quota` ou l'endpoint de debug protégé.
 
 ### Logs Adaptive Polling
 
@@ -285,8 +293,11 @@ python scripts/migrate_to_postgres.py \
     --postgres-url "postgresql://user:password@ep-xxx.aws.neon.tech/dbname?sslmode=require" \
     --dry-run
 
-# Test de configuration
+# Test de configuration (liveness)
 curl -s https://votre-instance-render.com/healthz | jq '.status == "ok"'
+
+# Diagnostic de readiness (PostgreSQL, stores, scheduler)
+curl -s https://votre-instance-render.com/readyz | jq
 
 # Logs d'automatisation
 tail -f logs/app.log | grep "\[automation\]"

@@ -212,7 +212,7 @@ def transaction(self):
 # Vérification santé store
 store.health_check()  # True/False
 
-# Monitoring via endpoint /healthz
+# Monitoring via endpoint /readyz
 # Inclut statut PostgreSQL store
 ```
 
@@ -235,7 +235,7 @@ POSTGRES_SSL_MODE=require
 
 ### Health Checks
 
-L'endpoint `/healthz` inclut automatiquement le statut PostgreSQL store pour le monitoring externe.
+L'endpoint `/readyz` inclut automatiquement le statut PostgreSQL store pour le monitoring externe. `/healthz` reste une liveness statique sans dépendance.
 
 ### Tableau Comparatif des Approches de Stockage
 

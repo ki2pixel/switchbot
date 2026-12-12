@@ -422,8 +422,11 @@ class TestDashboardAuthentication:
             assert response.status_code == 302
             assert response.headers["Location"].endswith("/login")
 
-            # Public page healthz does not redirect
+            # Public liveness and readiness endpoints do not redirect
             response = client.get("/healthz")
+            assert response.status_code == 200
+
+            response = client.get("/readyz")
             assert response.status_code == 200
 
             # Get login page works

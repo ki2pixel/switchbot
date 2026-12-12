@@ -370,8 +370,11 @@ python -m pytest --cov=switchbot_dashboard.history_service tests/
 # Vérification service disponible
 curl http://localhost:5000/history/api/latest
 
-# État global PostgreSQL  
+# Liveness statique
 curl http://localhost:5000/healthz
+
+# État global PostgreSQL / scheduler
+curl http://localhost:5000/readyz
 ```
 
 ---

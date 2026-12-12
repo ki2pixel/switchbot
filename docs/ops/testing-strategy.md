@@ -65,13 +65,17 @@ SCHEDULER_ENABLED=true
 
 ### Tests de Santé Systeme
 
-L'endpoint `/healthz` est votre premier indicateur de problème :
+Deux endpoints complémentaires :
+
+- `GET /healthz` : liveness statique, sans dépendance.
+- `GET /readyz` : readiness et métriques détaillées.
 
 ```bash
 curl -v http://localhost:8000/healthz
+curl -v http://localhost:8000/readyz
 ```
 
-**Réponse attendue en fonctionnement normal** :
+**Réponse attendue de `/readyz` en fonctionnement normal** :
 ```json
 {
   "status": "ok",
@@ -82,7 +86,7 @@ curl -v http://localhost:8000/healthz
   "store_degraded": false,
   "active_store_backend": "postgres",
   "store_fallback_enabled": false,
-  "timestamp_utc": "2026-11-04T14:30:05Z"
+  "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
 ```
 
@@ -199,7 +203,7 @@ def test_time_window_handling():
 - [ ] Tests UI : bandeau quota, responsivité mobile
 
 ### Résilience Système
-- [ ] `/healthz` retourne 200 avec métriques cohérentes
+- [ ] `/healthz` retourne 200 et `/readyz` retourne des métriques cohérentes
 - [ ] Logs structurés présents avec préfixes corrects
 - [ ] Gestion des erreurs API (429, timeout) sans crash
 - [ ] Fallback store (Postgres → filesystem) fonctionnel

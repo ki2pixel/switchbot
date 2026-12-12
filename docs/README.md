@@ -49,7 +49,7 @@ La magie est dans les détails : le polling adaptatif réduit la charge base de 
 | **Apprendre le stockage** | `architecture/` | [Couche de stockage](architecture/storage-layer.md) |
 | **Gérer les quotas** | `architecture/` | [Gestion des quotas](architecture/quota-management.md) |
 | **Tester les choses** | `ops/` | [Stratégie de test](ops/testing-strategy.md) |
-| **Déboguer les problèmes** | `ops/` | [Dépannage](ops/troubleshooting.md), [Optimisation performance](ops/performance-tuning.md) |
+| **Déboguer les problèmes** | `ops/` | [Dépannage](ops/troubleshooting.md), [Runbook Render](ops/render-hibernation-runbook.md), [Optimisation performance](ops/performance-tuning.md) |
 
 ## Ce Qui Rend Cette Architecture Spéciale
 

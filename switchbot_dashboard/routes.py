@@ -87,6 +87,7 @@ def check_auth() -> Any:
         "dashboard.login",
         "dashboard.logout",
         "dashboard.healthz",
+        "dashboard.readyz",
         "dashboard.debug_state",
     ):
         return None
@@ -450,6 +451,12 @@ def _json_response(app: Any, payload: dict[str, Any], status_code: int) -> Any:
     )
 
 
+def _no_store(response: Any) -> Any:
+    """Prevent monitoring caches from serving a stale health result."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def _store_connectivity(settings_store: Any) -> tuple[bool, bool]:
     """Return ``(postgres_configured, postgres_connected)`` for health reporting."""
     postgres_configured = (
@@ -500,7 +507,7 @@ def _build_health_payload(
     last_scheduler_tick: str | None,
     average_tick_duration: float,
 ) -> dict[str, Any]:
-    """Build the /healthz JSON payload."""
+    """Build the /readyz readiness JSON payload."""
     status = "ok"
     if (postgres_configured and not postgres_connected) or store_degraded:
         status = "degraded"
@@ -524,6 +531,23 @@ def _build_health_payload(
 
 @dashboard_bp.get("/healthz")
 def healthz() -> Any:
+    """Return a static liveness response for Render and UptimeRobot.
+
+    This endpoint intentionally avoids PostgreSQL, the stores, and the
+    scheduler. Those dependencies belong to readiness and are exposed by
+    ``/readyz``.
+    """
+    app = current_app
+    response = _json_response(
+        app,
+        {"status": "ok", "timestamp_utc": _utc_now_iso()},
+        200,
+    )
+    return _no_store(response)
+
+
+@dashboard_bp.get("/readyz")
+def readyz() -> Any:
     app = current_app
     settings_store = app.extensions["settings_store"]
     state_store = app.extensions["state_store"]
@@ -535,14 +559,16 @@ def healthz() -> Any:
         app, settings_store, state_store, scheduler_service
     )
     if snapshot is None:
-        return _json_response(
-            app,
-            {
-                "status": "error",
-                "details": error or "unexpected_failure",
-                "timestamp_utc": timestamp,
-            },
-            503,
+        return _no_store(
+            _json_response(
+                app,
+                {
+                    "status": "error",
+                    "details": error or "unexpected_failure",
+                    "timestamp_utc": timestamp,
+                },
+                503,
+            )
         )
 
     postgres_configured, postgres_connected = _store_connectivity(settings_store)
@@ -576,7 +602,7 @@ def healthz() -> Any:
         or (scheduler_enabled and not snapshot["scheduler_running"])
     ) else 200
 
-    return _json_response(app, payload, status_code)
+    return _no_store(_json_response(app, payload, status_code))
 
 
 def _update_timezone(request_form: Any, settings: dict[str, Any]) -> None:
