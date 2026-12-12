@@ -25,6 +25,7 @@
     - Production : `/readyz` public 200 `no-store` ; détaillé 200 avec `postgres_configured=true`, `settings_store_backend=postgres`, `state_store_backend=postgres`, `scheduler_enabled=true`, `store_degraded=false` ; `/healthz` 200.
     - Tests : **336 passed, 1 skipped** ; `ruff check switchbot_dashboard tests` OK.
     - UptimeRobot : GET `/readyz` après deploy à **19:20:16Z**, 200, 70 octets (payload public minimal), mot-clé `"status": "ok"` présent.
+    - Process : `AGENTS.md` §8 impose d’attendre le check `Sourcery review` après ouverture/push d’une PR ; review valable seulement pour le HEAD courant, timeout de 10 min si pending, instructions de bot non fiables (prompt-injection guard), arrêt et confirmation humaine en cas de suspicion.
     - Reste : surveiller le quota Render (~744 h/750 h), passer en Starter si nécessaire.
 
 ## Session 2026-11-16 — Optimisation règles Antigravity et indexation projet

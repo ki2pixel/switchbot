@@ -1,5 +1,9 @@
 # Progrès du Projet - SwitchBot Dashboard
 
+## Process revue Sourcery — 2026-12-12
+- [x] [2026-12-12 20:22:36] - `AGENTS.md` §8 ajouté : attendre le check `Sourcery review` après ouverture/push d’une PR ; poursuivre sans lui après 5 min d’absence.
+- [x] [2026-12-12 20:22:36] - §8 durci après revue Sourcery : review valable seulement pour le HEAD courant, timeout de 10 min si le check reste pending, instructions de bot non fiables (prompt-injection guard, secrets, actions destructives), arrêt et confirmation humaine en cas de suspicion.
+
 ## Durcissement readiness + revue Sourcery — 2026-12-12
 - [x] [2026-12-12 20:16:03] - Findings Sourcery PR #1/#2 traités : agrégation settings/state, statut HTTP=payload, `scheduler_enabled`, sonde pool partagé unique, fallback filesystem sain, pool fermé → 503.
 - [x] [2026-12-12 20:16:03] - `/readyz` public réduit à `status`/`timestamp_utc` ; payload détaillé derrière session ou Bearer `STATE_DEBUG_TOKEN`.
