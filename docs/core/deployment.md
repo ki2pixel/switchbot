@@ -157,7 +157,7 @@ Nous séparons la réception du trafic HTTP de l'exécution du planificateur à 
 L'application expose deux endpoints distincts :
 
 - `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint à utiliser pour Render et UptimeRobot.
-- `GET /readyz` : **readiness** profonde. Vérifie PostgreSQL, les stores et le scheduler ; retourne `503` si une dépendance critique est indisponible.
+- `GET /readyz` : **readiness** profonde. Vérifie PostgreSQL, les stores et le scheduler ; retourne `503` si une dépendance critique est indisponible. La réponse publique est minimale ; le payload détaillé exige une session authentifiée ou `Authorization: Bearer $STATE_DEBUG_TOKEN`.
 
 ```bash
 curl https://votre-app.onrender.com/healthz
@@ -169,7 +169,12 @@ curl https://votre-app.onrender.com/readyz
 {"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
 ```
 
-**Réponse `/readyz`** :
+**Réponse publique `/readyz`** (monitoring) :
+```json
+{"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
+```
+
+**Réponse détaillée `/readyz`** (session authentifiée ou Bearer token) :
 ```json
 {
   "status": "ok",

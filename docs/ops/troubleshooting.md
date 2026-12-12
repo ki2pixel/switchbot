@@ -164,7 +164,7 @@ SCHEDULER_ENABLED=true             # Active/désactive le scheduler
 ### Health Checks `/healthz` et `/readyz`
 
 - `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint utilisé par Render et UptimeRobot pour maintenir et vérifier l'instance.
-- `GET /readyz` : **readiness** profonde. Renvoie `503` si PostgreSQL est configuré mais injoignable, si l'un des stores (settings ou state) est dégradé, ou si le scheduler est activé mais arrêté (`scheduler_enabled=true`, `scheduler_running=false`). Le champ `status` et le code HTTP sont cohérents (`ok`/200, `degraded`/503). Les compteurs de quota ne font pas partie de la réponse. UptimeRobot doit avoir un **second monitor Keyword GET** sur cet endpoint, sinon une panne de dépendance ne déclenche aucune alerte.
+- `GET /readyz` : **readiness** profonde. Renvoie `503` si PostgreSQL est configuré mais injoignable, si l'un des stores (settings ou state) est dégradé, ou si le scheduler est activé mais arrêté (`scheduler_enabled=true`, `scheduler_running=false`). Le champ `status` et le code HTTP sont cohérents (`ok`/200, `degraded`/503). La réponse publique est minimale (`status`, `timestamp_utc`) ; le payload détaillé (stores, scheduler, ticks) exige une session authentifiée ou `Authorization: Bearer $STATE_DEBUG_TOKEN`. Les compteurs de quota ne font pas partie de la réponse. UptimeRobot doit avoir un **second monitor Keyword GET** sur cet endpoint, sinon une panne de dépendance ne déclenche aucune alerte.
 
 Un `503` avec `X-Render-Routing: hibernate-wake-error` n'est **pas** un 503 applicatif : il est produit par l'edge Render avant Flask. Voir le runbook [`render-hibernation-runbook.md`](render-hibernation-runbook.md).
 
@@ -238,7 +238,7 @@ python -m pytest tests/test_config_store_failover.py tests/test_postgres_store.p
 - L'en-tête `Strict-Transport-Security` est absent des réponses.
 - Le log de démarrage affiche `[store] Runtime filesystem fallback configured …`
   alors que `STORE_RUNTIME_FALLBACK` n'est pas activé.
-- `/readyz` renvoie `"store_fallback_enabled": true` sans opt-in explicite.
+- `/readyz` (payload détaillé authentifié) renvoie `"store_fallback_enabled": true` sans opt-in explicite.
 
 Cause : `FLASK_DEBUG=1` traîné depuis le `.env` local. Depuis la remédiation V2,
 `create_app()` force `app.debug=False` dès qu'un serveur WSGI est détecté

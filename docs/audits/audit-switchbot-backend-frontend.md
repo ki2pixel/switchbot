@@ -78,8 +78,8 @@ Points d'architecture remarquables : injection via `app.extensions`, verrou d'au
 #### 🟠 S-02 — Rate-limiting dépendant de la configuration proxy
 `PROXY_FIX_FOR` est optionnel. Derrière un proxy (Render, nginx) **sans** cette variable, `get_remote_address` voit l'IP du proxy → tous les utilisateurs partagent le même bucket → lockout global au bout de 5 logins/min **et** inefficacité contre un attaquant. Le code avertit pour `memory://` mais pas pour l'absence de ProxyFix. **Reco :** détecter la présence de `X-Forwarded-For` sans ProxyFix configuré et logger un avertissement au boot.
 
-#### 🟡 S-03 — `/readyz` non authentifié expose l'état interne
-Statut scheduler, `automation_enabled`, `postgres_connected`, timestamps de tick. `/healthz` est une liveness statique sans état interne. Divulgation faible, pratique courante, mais réduire au strict nécessaire (ou exiger le même Bearer que `/debug/state`).
+#### 🟡 S-03 — `/readyz` public minimal, détails derrière authentification
+La réponse publique ne contient que `status` et `timestamp_utc`. Le détail (scheduler, `automation_enabled`, `postgres_connected`, timestamps de tick) exige une session authentifiée ou le Bearer `STATE_DEBUG_TOKEN`, comme `/debug/state`.
 
 #### 🟡 S-04 — `SESSION_COOKIE_SECURE` déduit du flag debug
 `SESSION_COOKIE_SECURE = not app.debug and not app.testing`. Un déploiement « production-like » en HTTP local avec une vraie clé secrète rendra la connexion impossible (cookie Secure non transmis). Préférer une variable explicite `SESSION_COOKIE_SECURE=1` documentée.

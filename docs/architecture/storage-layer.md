@@ -235,7 +235,7 @@ POSTGRES_SSL_MODE=require
 
 ### Health Checks
 
-L'endpoint `/readyz` inclut automatiquement le statut PostgreSQL store pour le monitoring externe. `/healthz` reste une liveness statique sans dépendance.
+L'endpoint `/readyz` inclut automatiquement le statut PostgreSQL store dans son payload détaillé (session authentifiée ou Bearer token). La réponse publique se limite à `status` et `timestamp_utc`, ce qui suffit au monitoring externe. `/healthz` reste une liveness statique sans dépendance.
 
 ### Tableau Comparatif des Approches de Stockage
 

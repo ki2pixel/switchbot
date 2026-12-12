@@ -457,25 +457,31 @@ def _no_store(response: Any) -> Any:
     return response
 
 
-def _store_connectivity(store: Any) -> tuple[bool, bool]:
-    """Return ``(postgres_configured, postgres_connected)`` for one store."""
-    postgres_configured = (
-        os.environ.get("STORE_BACKEND", "postgres").strip().lower() == "postgres"
-    )
+def _postgres_target(store: Any) -> PostgresStore | None:
+    """Return the primary Postgres store when Postgres is the active backend."""
     postgres_primary = getattr(store, "primary", store)
-
-    if isinstance(postgres_primary, PostgresStore):
-        return postgres_configured, bool(postgres_primary.health_check())
-    if isinstance(postgres_primary, JsonStore):
-        return postgres_configured, False
-    # MemoryStore and other test doubles default to healthy so mock-based
-    # tests do not fail with a spurious 503.
-    return postgres_configured, True
+    if not isinstance(postgres_primary, PostgresStore):
+        return None
+    if getattr(store, "active_backend", None) == "filesystem":
+        return None
+    return postgres_primary
 
 
-def _store_runtime_state(store: Any) -> dict[str, Any]:
+def _store_runtime_state(
+    store: Any, *, postgres_probe: bool | None = None
+) -> dict[str, Any]:
     """Return the readiness-relevant state of a settings or state store."""
-    postgres_configured, postgres_connected = _store_connectivity(store)
+    postgres_target = _postgres_target(store)
+    if postgres_target is None:
+        postgres_configured = False
+        postgres_connected = False
+    else:
+        postgres_configured = True
+        postgres_connected = (
+            postgres_probe
+            if postgres_probe is not None
+            else bool(postgres_target.health_check())
+        )
     postgres_primary = getattr(store, "primary", store)
     backend = getattr(store, "active_backend", None)
     if not isinstance(backend, str):
@@ -496,8 +502,19 @@ def _store_runtime_state(store: Any) -> dict[str, Any]:
 
 def _collect_store_health(settings_store: Any, state_store: Any) -> dict[str, Any]:
     """Aggregate readiness signals from both the settings and state stores."""
-    settings = _store_runtime_state(settings_store)
-    state = _store_runtime_state(state_store)
+    settings_target = _postgres_target(settings_store)
+    state_target = _postgres_target(state_store)
+    shared_probe = None
+    if settings_target is not None and state_target is not None:
+        same_store = settings_target is state_target
+        same_pool = getattr(settings_target, "pool", None) is getattr(
+            state_target, "pool", None
+        )
+        if same_store or same_pool:
+            shared_probe = bool(settings_target.health_check())
+
+    settings = _store_runtime_state(settings_store, postgres_probe=shared_probe)
+    state = _store_runtime_state(state_store, postgres_probe=shared_probe)
     postgres_checks = [
         item for item in (settings, state) if item["postgres_configured"]
     ]
@@ -596,6 +613,23 @@ def healthz() -> Any:
     return _no_store(response)
 
 
+def _readyz_details_authorized() -> bool:
+    """Return True for a logged-in session or the debug Bearer token."""
+    if session.get("logged_in"):
+        return True
+
+    expected_token = current_app.config.get("STATE_DEBUG_TOKEN")
+    auth_header = request.headers.get("Authorization", "")
+    if not expected_token or not auth_header.startswith("Bearer "):
+        return False
+
+    provided_token = auth_header[7:].strip()
+    return hmac.compare_digest(
+        provided_token.encode("utf-8"),
+        expected_token.encode("utf-8"),
+    )
+
+
 @dashboard_bp.get("/readyz")
 def readyz() -> Any:
     app = current_app
@@ -609,17 +643,13 @@ def readyz() -> Any:
         app, settings_store, state_store, scheduler_service
     )
     if snapshot is None:
-        return _no_store(
-            _json_response(
-                app,
-                {
-                    "status": "error",
-                    "details": error or "unexpected_failure",
-                    "timestamp_utc": timestamp,
-                },
-                503,
-            )
-        )
+        error_payload: dict[str, Any] = {
+            "status": "error",
+            "timestamp_utc": timestamp,
+        }
+        if _readyz_details_authorized():
+            error_payload["details"] = error or "unexpected_failure"
+        return _no_store(_json_response(app, error_payload, 503))
 
     store_health = _collect_store_health(settings_store, state_store)
 
@@ -644,6 +674,11 @@ def readyz() -> Any:
         average_tick_duration=average_tick_duration,
     )
     status_code = 503 if payload["status"] != "ok" else 200
+    if not _readyz_details_authorized():
+        payload = {
+            "status": payload["status"],
+            "timestamp_utc": payload["timestamp_utc"],
+        }
 
     return _no_store(_json_response(app, payload, status_code))
 

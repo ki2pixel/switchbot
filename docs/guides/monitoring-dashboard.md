@@ -373,8 +373,9 @@ curl http://localhost:5000/history/api/latest
 # Liveness statique
 curl http://localhost:5000/healthz
 
-# État global PostgreSQL / scheduler
-curl http://localhost:5000/readyz
+# État global PostgreSQL / scheduler (détail authentifié)
+curl -H "Authorization: Bearer $STATE_DEBUG_TOKEN" \
+  http://localhost:5000/readyz
 ```
 
 ---
