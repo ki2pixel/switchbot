@@ -178,9 +178,16 @@ curl https://votre-app.onrender.com/readyz
   "last_tick": "2026-11-04T14:30:00Z",
   "last_scheduler_tick": "2026-11-04T14:30:00Z",
   "average_tick_duration_seconds": 0.0231,
+  "postgres_configured": true,
   "postgres_connected": true,
-  "store_degraded": false,
+  "settings_store_backend": "postgres",
+  "state_store_backend": "postgres",
   "active_store_backend": "postgres",
+  "settings_store_degraded": false,
+  "state_store_degraded": false,
+  "store_degraded": false,
+  "settings_store_fallback_enabled": false,
+  "state_store_fallback_enabled": false,
   "store_fallback_enabled": false,
   "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
@@ -188,10 +195,12 @@ curl https://votre-app.onrender.com/readyz
 
 **Alertes recommandées** (sur `/readyz`) :
 - `status != "ok"` → Critique
-- `scheduler_running == false` → Avertissement
+- `scheduler_running == false` → Critique
 - `last_tick` > 10 minutes → Critique
-- `store_degraded == true` ou `postgres_connected == false` → Critique
-- `store_fallback_enabled == true` en production → À vérifier (bascule JSON éphémère)
+- `postgres_configured == true` et `postgres_connected == false` → Critique
+- `store_degraded == true` → Critique (fallback actif sur au moins un store)
+- `store_fallback_enabled == true` en production → À vérifier (fallback configuré, pas forcément actif)
+- `active_store_backend == "mixed"` → À vérifier (settings et state sur des backends différents)
 
 **Configuration Render** : renseigner `Settings → Health Check Path` avec `/healthz`. Le service `switchbot:latest` avait `healthCheckPath: ""` au 11 décembre 2026 ; la valeur est `/healthz` depuis le 12 décembre 2026. Render envoie alors un `GET /healthz` toutes les ~5 s.
 

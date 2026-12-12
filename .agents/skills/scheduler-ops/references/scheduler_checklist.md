@@ -6,13 +6,13 @@
   ```bash
   python .agents/skills/scheduler-ops/scripts/scheduler_snapshot.py > debug/scheduler.json
   ```
-- Endpoint `/healthz` accessible.
+- Endpoint `/readyz` accessible (`/healthz` est la liveness Render/UptimeRobot).
 
 ## Scénarios
 | Action | Étapes | Validation |
 | --- | --- | --- |
 | Reschedule après modification intervalle | POST /settings → `scheduler_service.reschedule()` | Log `[scheduler] Adaptive polling reschedule: ...` ou `[scheduler] Job scheduled with interval=...`, `state.last_tick` mis à jour |
-| Pause scheduler | `SCHEDULER_ENABLED=false`, restart app | `/healthz` doit refléter `scheduler_running=false` |
+| Pause scheduler | `SCHEDULER_ENABLED=false`, restart app | `/readyz` doit refléter `scheduler_running=false` |
 | Restart manuel | `scheduler.stop()` → `scheduler.start()` | `scheduler.is_running()` True, tick immédiat |
 
 ## Points de contrôle

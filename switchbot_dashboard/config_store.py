@@ -88,6 +88,10 @@ class JsonStore:
     def path(self) -> Path:
         return self._path
 
+    @property
+    def active_backend(self) -> str:
+        return "filesystem"
+
     def transaction(self) -> Any:
         return JsonStoreTransactionContext(self)
 

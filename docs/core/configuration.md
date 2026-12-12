@@ -249,9 +249,16 @@ Les fenêtres horaires sont évaluées dans le fuseau configuré :
   "last_tick": "2026-11-04T14:30:00Z",
   "last_scheduler_tick": "2026-11-04T14:30:00Z",
   "average_tick_duration_seconds": 0.0231,
+  "postgres_configured": true,
   "postgres_connected": true,
-  "store_degraded": false,
+  "settings_store_backend": "postgres",
+  "state_store_backend": "postgres",
   "active_store_backend": "postgres",
+  "settings_store_degraded": false,
+  "state_store_degraded": false,
+  "store_degraded": false,
+  "settings_store_fallback_enabled": false,
+  "state_store_fallback_enabled": false,
   "store_fallback_enabled": false,
   "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }

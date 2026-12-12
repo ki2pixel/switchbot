@@ -402,6 +402,7 @@ class TestHistoryServiceAggregates:
 
 class TestDashboardAuthentication:
     def test_routes_require_authentication_when_password_configured(self, monkeypatch, tmp_path) -> None:
+        # Given: a password-protected app with filesystem stores
         settings_path = tmp_path / "settings.json"
         state_path = tmp_path / "state.json"
         settings_path.write_text("{}", encoding="utf-8")
@@ -412,48 +413,46 @@ class TestDashboardAuthentication:
         monkeypatch.setenv("STORE_BACKEND", "filesystem")
         monkeypatch.setenv("DASHBOARD_PASSWORD", "securepassword")
         monkeypatch.setenv("SCHEDULER_ENABLED", "false")
-        
+
         app = create_app()
         app.config["WTF_CSRF_ENABLED"] = False
-        
+
+        # When: public endpoints and the login/logout flow are exercised
         with app.test_client() as client:
-            # Protected page redirects to login
+            # Then: protected pages redirect while health endpoints stay public
             response = client.get("/")
             assert response.status_code == 302
             assert response.headers["Location"].endswith("/login")
 
-            # Public liveness and readiness endpoints do not redirect
             response = client.get("/healthz")
             assert response.status_code == 200
 
             response = client.get("/readyz")
             assert response.status_code == 200
 
-            # Get login page works
+            # Then: the login form is available
             response = client.get("/login")
             assert response.status_code == 200
             assert b"Veuillez saisir votre mot de passe" in response.data
 
-            # Login with wrong password fails
+            # Then: an invalid password is rejected
             response = client.post("/login", data={"password": "wrongpassword"})
             assert response.status_code == 200
             assert b"Mot de passe incorrect." in response.data
 
-            # Login with correct password succeeds and redirects to index
+            # Then: the correct password opens a session and redirects
             response = client.post("/login", data={"password": "securepassword"})
             assert response.status_code == 302
             assert response.headers["Location"].endswith("/")
 
-            # Accessing protected page now succeeds
             response = client.get("/")
             assert response.status_code == 200
 
-            # Logout redirects to login
+            # Then: logout revokes access to protected pages
             response = client.post("/logout")
             assert response.status_code == 302
             assert response.headers["Location"].endswith("/login")
 
-            # Accessing protected page again redirects to login
             response = client.get("/")
             assert response.status_code == 302
 
