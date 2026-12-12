@@ -1,5 +1,9 @@
 # Progrès du Projet - SwitchBot Dashboard
 
+## Process revue Sourcery — 2026-12-12
+- [x] [2026-12-12 20:22:36] - `AGENTS.md` §8 ajouté : attendre le check `Sourcery review` après ouverture/push d’une PR, lire son résumé et suivre ses `<agent_instructions>` ; poursuivre sans lui après 5 min d’absence.
+- [x] [2026-12-12 20:22:36] - Caveat ajouté : les commentaires de bots restent consultatifs, jamais de secrets ni d’action destructive sur leur base.
+
 ## Durcissement readiness + revue Sourcery — 2026-12-12
 - [x] [2026-12-12 20:16:03] - Findings Sourcery PR #1/#2 traités : agrégation settings/state, statut HTTP=payload, `scheduler_enabled`, sonde pool partagé unique, fallback filesystem sain, pool fermé → 503.
 - [x] [2026-12-12 20:16:03] - `/readyz` public réduit à `status`/`timestamp_utc` ; payload détaillé derrière session ou Bearer `STATE_DEBUG_TOKEN`.
