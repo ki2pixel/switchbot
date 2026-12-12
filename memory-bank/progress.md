@@ -1,5 +1,13 @@
 # Progrès du Projet - SwitchBot Dashboard
 
+## Durcissement readiness + revue Sourcery — 2026-12-12
+- [x] [2026-12-12 20:16:03] - Findings Sourcery PR #1/#2 traités : agrégation settings/state, statut HTTP=payload, `scheduler_enabled`, sonde pool partagé unique, fallback filesystem sain, pool fermé → 503.
+- [x] [2026-12-12 20:16:03] - `/readyz` public réduit à `status`/`timestamp_utc` ; payload détaillé derrière session ou Bearer `STATE_DEBUG_TOKEN`.
+- [x] [2026-12-12 20:16:03] - PR [#2](https://github.com/ki2pixel/switchbot/pull/2) mergée (commit `59ff1e8`) ; workflow `49014782320` succès ; deploy Render `dep-dcepqgqvcj2c73d1dvcg` live à 19:15:36Z.
+- [x] [2026-12-12 20:16:03] - Validation prod : `/readyz` public 200 `no-store`, détaillé 200 avec stores Postgres sains, `/healthz` 200 ; `pytest` → **336 passed, 1 skipped**, ruff OK.
+- [x] [2026-12-12 20:20:53] - GET UptimeRobot `/readyz` après deploy : 200, 70 octets (payload public minimal), mot-clé `"status": "ok"` présent.
+- [ ] Surveiller le quota Render Free (~744 h/750 h) ; passer en Starter si nécessaire.
+
 ## Séparation liveness/readiness + incident Render — 2026-12-12
 - [x] [2026-12-12 17:59:15] - `/healthz` transformé en liveness statique sans PostgreSQL/store/scheduler ; `/readyz` conserve la readiness profonde et les `503` ; `Cache-Control: no-store` sur les deux.
 - [x] [2026-12-12 17:59:15] - Tests adaptés et complétés ; validation `pytest` → **328 passed, 1 skipped**, `ruff check switchbot_dashboard tests` OK.

@@ -18,6 +18,14 @@
   - Surveillance 21 min (16:37:46 → 16:58:46) : **PASS**, instance `srv-d7b8s5c50q8c7391rph0-wbss7` (`createdAt 16:35:10Z`) inchangée, `RUNNING`/`ready`, 0 incident, 0 `SIGTERM`, 0 spin-down.
   - Quota : instance maintenue éveillée (~744 h/mois) pour 750 h ; marge ~6 h, un seul service free. Surveiller Billing.
   - Reste à faire : ajouter le second monitor UptimeRobot **Keyword GET** sur `/readyz` (sinon aucune alerte PostgreSQL/store/scheduler), surveiller le quota, passer en Starter si nécessaire.
+  - **[2026-12-12 20:16:03] - Suivi revue Sourcery et durcissement readiness** :
+    - PR [#2](https://github.com/ki2pixel/switchbot/pull/2) mergée (squash) : commit `59ff1e8` ; workflow GitHub Actions `49014782320` succès ; deploy Render `dep-dcepqgqvcj2c73d1dvcg` `live` à **19:15:36Z**.
+    - 5 findings Sourcery traités : agrégation `settings_store`/`state_store`, statut HTTP dérivé du payload, `scheduler_enabled`, sonde du pool PostgreSQL partagé une seule fois, fallback filesystem sain, réponse publique minimale, test liveness strict (`UntouchableDependency`), pool fermé → 503 au lieu de 500.
+    - `/readyz` public : `{"status":"ok","timestamp_utc":...}` uniquement ; payload détaillé avec session authentifiée ou `Authorization: Bearer $STATE_DEBUG_TOKEN`.
+    - Production : `/readyz` public 200 `no-store` ; détaillé 200 avec `postgres_configured=true`, `settings_store_backend=postgres`, `state_store_backend=postgres`, `scheduler_enabled=true`, `store_degraded=false` ; `/healthz` 200.
+    - Tests : **336 passed, 1 skipped** ; `ruff check switchbot_dashboard tests` OK.
+    - UptimeRobot : GET `/readyz` après deploy à **19:20:16Z**, 200, 70 octets (payload public minimal), mot-clé `"status": "ok"` présent.
+    - Reste : surveiller le quota Render (~744 h/750 h), passer en Starter si nécessaire.
 
 ## Session 2026-11-16 — Optimisation règles Antigravity et indexation projet
 - **[2026-11-16 21:57:00] - Élimination définitive des alertes de token limit IDE et réduction de 67% d'empreinte** :
