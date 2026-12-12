@@ -507,9 +507,13 @@ def _collect_store_health(settings_store: Any, state_store: Any) -> dict[str, An
     shared_probe = None
     if settings_target is not None and state_target is not None:
         same_store = settings_target is state_target
-        same_pool = getattr(settings_target, "pool", None) is getattr(
-            state_target, "pool", None
-        )
+        same_pool = False
+        if not same_store:
+            try:
+                same_pool = settings_target.pool is state_target.pool
+            except Exception:
+                # A closed pool must degrade readiness, not raise a 500.
+                same_pool = False
         if same_store or same_pool:
             shared_probe = bool(settings_target.health_check())
 

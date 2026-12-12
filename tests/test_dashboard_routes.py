@@ -176,6 +176,20 @@ class UntouchableDependency:
         raise AssertionError(f"healthz accessed {self.label}.{name}")
 
 
+class ClosedPoolPostgresStore(PostgresStore):
+    """Minimal Postgres store double whose pool has already been closed."""
+
+    def __init__(self) -> None:
+        pass
+
+    @property
+    def pool(self) -> object:
+        raise RuntimeError("pool is closed")
+
+    def health_check(self) -> bool:
+        return False
+
+
 def test_update_settings_persists_manual_presets_and_scenes() -> None:
     initial_settings = {
         "automation_enabled": False,
@@ -726,6 +740,37 @@ def test_readyz_probes_shared_postgres_pool_once(monkeypatch) -> None:
     assert response.status_code == 200
     settings_primary.health_check.assert_called_once_with()
     state_primary.health_check.assert_not_called()
+
+
+def test_readyz_handles_closed_postgres_pool(monkeypatch) -> None:
+    # Given: Postgres targets whose pool property raises after closure
+    monkeypatch.setenv("STORE_BACKEND", "postgres")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    for name, payload in (
+        ("settings_store", {"automation_enabled": True}),
+        ("state_store", {}),
+    ):
+        store = MagicMock()
+        store.primary = ClosedPoolPostgresStore()
+        store.degraded = False
+        store.active_backend = "postgres"
+        store.fallback_enabled = False
+        store.read.return_value = payload
+        app.extensions[name] = store
+
+    # When: readiness is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: the closed pool degrades readiness instead of raising a 500
+    assert response.status_code == 503
+    payload = response.get_json()
+    assert payload["status"] == "degraded"
+    assert payload["postgres_configured"] is True
+    assert payload["postgres_connected"] is False
 
 
 def test_readyz_reports_filesystem_backend_without_postgres_failure(
