@@ -164,7 +164,7 @@ SCHEDULER_ENABLED=true             # Active/désactive le scheduler
 ### Health Checks `/healthz` et `/readyz`
 
 - `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint utilisé par Render et UptimeRobot pour maintenir et vérifier l'instance.
-- `GET /readyz` : **readiness** profonde. Renvoie `503` si PostgreSQL est configuré mais injoignable, si l'un des stores (settings ou state) est dégradé, ou si le scheduler est activé mais arrêté. Le champ `status` et le code HTTP sont cohérents (`ok`/200, `degraded`/503). Les compteurs de quota ne font pas partie de la réponse. UptimeRobot doit avoir un **second monitor Keyword GET** sur cet endpoint, sinon une panne de dépendance ne déclenche aucune alerte.
+- `GET /readyz` : **readiness** profonde. Renvoie `503` si PostgreSQL est configuré mais injoignable, si l'un des stores (settings ou state) est dégradé, ou si le scheduler est activé mais arrêté (`scheduler_enabled=true`, `scheduler_running=false`). Le champ `status` et le code HTTP sont cohérents (`ok`/200, `degraded`/503). Les compteurs de quota ne font pas partie de la réponse. UptimeRobot doit avoir un **second monitor Keyword GET** sur cet endpoint, sinon une panne de dépendance ne déclenche aucune alerte.
 
 Un `503` avec `X-Render-Routing: hibernate-wake-error` n'est **pas** un 503 applicatif : il est produit par l'edge Render avant Flask. Voir le runbook [`render-hibernation-runbook.md`](render-hibernation-runbook.md).
 

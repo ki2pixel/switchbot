@@ -571,6 +571,7 @@ def _build_health_payload(
     return {
         "status": "degraded" if unhealthy else "ok",
         **snapshot,
+        "scheduler_enabled": scheduler_enabled,
         "last_scheduler_tick": last_scheduler_tick,
         "average_tick_duration_seconds": round(average_tick_duration, 4),
         **store_health,

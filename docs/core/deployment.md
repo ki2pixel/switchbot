@@ -173,6 +173,7 @@ curl https://votre-app.onrender.com/readyz
 ```json
 {
   "status": "ok",
+  "scheduler_enabled": true,
   "scheduler_running": true,
   "automation_enabled": true,
   "last_tick": "2026-11-04T14:30:00Z",
@@ -195,7 +196,7 @@ curl https://votre-app.onrender.com/readyz
 
 **Alertes recommandées** (sur `/readyz`) :
 - `status != "ok"` → Critique
-- `scheduler_running == false` → Critique
+- `scheduler_enabled == true` et `scheduler_running == false` → Critique
 - `last_tick` > 10 minutes → Critique
 - `postgres_configured == true` et `postgres_connected == false` → Critique
 - `store_degraded == true` → Critique (fallback actif sur au moins un store)

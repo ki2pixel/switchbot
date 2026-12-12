@@ -79,6 +79,7 @@ curl -v http://localhost:8000/readyz
 ```json
 {
   "status": "ok",
+  "scheduler_enabled": true,
   "scheduler_running": true,
   "automation_enabled": true,
   "last_tick": "2026-11-04T14:30:00Z",

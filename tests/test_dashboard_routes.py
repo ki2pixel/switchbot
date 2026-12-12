@@ -472,6 +472,7 @@ def test_readyz_returns_scheduler_state_and_tick() -> None:
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "ok"
+    assert payload["scheduler_enabled"] is True
     assert payload["scheduler_running"] is True
     assert payload["automation_enabled"] is True
     assert payload["last_tick"] == last_tick
@@ -566,6 +567,7 @@ def test_readyz_returns_503_when_scheduler_stopped(monkeypatch) -> None:
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "degraded"
+    assert payload["scheduler_enabled"] is True
     assert payload["scheduler_running"] is False
 
 
