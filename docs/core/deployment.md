@@ -157,7 +157,7 @@ Nous séparons la réception du trafic HTTP de l'exécution du planificateur à 
 L'application expose deux endpoints distincts :
 
 - `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint à utiliser pour Render et UptimeRobot.
-- `GET /readyz` : **readiness** profonde. Vérifie PostgreSQL, les stores et le scheduler ; retourne `503` si une dépendance critique est indisponible.
+- `GET /readyz` : **readiness** profonde. Vérifie PostgreSQL, les stores et le scheduler ; retourne `503` si une dépendance critique est indisponible. La réponse publique est minimale ; le payload détaillé exige une session authentifiée ou `Authorization: Bearer $STATE_DEBUG_TOKEN`.
 
 ```bash
 curl https://votre-app.onrender.com/healthz
@@ -169,18 +169,31 @@ curl https://votre-app.onrender.com/readyz
 {"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
 ```
 
-**Réponse `/readyz`** :
+**Réponse publique `/readyz`** (monitoring) :
+```json
+{"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
+```
+
+**Réponse détaillée `/readyz`** (session authentifiée ou Bearer token) :
 ```json
 {
   "status": "ok",
+  "scheduler_enabled": true,
   "scheduler_running": true,
   "automation_enabled": true,
   "last_tick": "2026-11-04T14:30:00Z",
   "last_scheduler_tick": "2026-11-04T14:30:00Z",
   "average_tick_duration_seconds": 0.0231,
+  "postgres_configured": true,
   "postgres_connected": true,
-  "store_degraded": false,
+  "settings_store_backend": "postgres",
+  "state_store_backend": "postgres",
   "active_store_backend": "postgres",
+  "settings_store_degraded": false,
+  "state_store_degraded": false,
+  "store_degraded": false,
+  "settings_store_fallback_enabled": false,
+  "state_store_fallback_enabled": false,
   "store_fallback_enabled": false,
   "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
@@ -188,10 +201,12 @@ curl https://votre-app.onrender.com/readyz
 
 **Alertes recommandées** (sur `/readyz`) :
 - `status != "ok"` → Critique
-- `scheduler_running == false` → Avertissement
+- `scheduler_enabled == true` et `scheduler_running == false` → Critique
 - `last_tick` > 10 minutes → Critique
-- `store_degraded == true` ou `postgres_connected == false` → Critique
-- `store_fallback_enabled == true` en production → À vérifier (bascule JSON éphémère)
+- `postgres_configured == true` et `postgres_connected == false` → Critique
+- `store_degraded == true` → Critique (fallback actif sur au moins un store)
+- `store_fallback_enabled == true` en production → À vérifier (fallback configuré, pas forcément actif)
+- `active_store_backend == "mixed"` → À vérifier (settings et state sur des backends différents)
 
 **Configuration Render** : renseigner `Settings → Health Check Path` avec `/healthz`. Le service `switchbot:latest` avait `healthCheckPath: ""` au 11 décembre 2026 ; la valeur est `/healthz` depuis le 12 décembre 2026. Render envoie alors un `GET /healthz` toutes les ~5 s.
 

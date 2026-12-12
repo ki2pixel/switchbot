@@ -68,23 +68,33 @@ SCHEDULER_ENABLED=true
 Deux endpoints complémentaires :
 
 - `GET /healthz` : liveness statique, sans dépendance.
-- `GET /readyz` : readiness et métriques détaillées.
+- `GET /readyz` : readiness. La réponse publique est minimale (`status`, `timestamp_utc`) ; les métriques détaillées exigent une session authentifiée ou un Bearer token.
 
 ```bash
 curl -v http://localhost:8000/healthz
 curl -v http://localhost:8000/readyz
 ```
 
-**Réponse attendue de `/readyz` en fonctionnement normal** :
+**Réponse détaillée attendue de `/readyz` (authentifiée) en fonctionnement normal** :
 ```json
 {
   "status": "ok",
+  "scheduler_enabled": true,
   "scheduler_running": true,
   "automation_enabled": true,
   "last_tick": "2026-11-04T14:30:00Z",
+  "last_scheduler_tick": "2026-11-04T14:30:00Z",
+  "average_tick_duration_seconds": 0.0231,
+  "postgres_configured": true,
   "postgres_connected": true,
-  "store_degraded": false,
+  "settings_store_backend": "postgres",
+  "state_store_backend": "postgres",
   "active_store_backend": "postgres",
+  "settings_store_degraded": false,
+  "state_store_degraded": false,
+  "store_degraded": false,
+  "settings_store_fallback_enabled": false,
+  "state_store_fallback_enabled": false,
   "store_fallback_enabled": false,
   "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
@@ -203,7 +213,7 @@ def test_time_window_handling():
 - [ ] Tests UI : bandeau quota, responsivité mobile
 
 ### Résilience Système
-- [ ] `/healthz` retourne 200 et `/readyz` retourne des métriques cohérentes
+- [ ] `/healthz` retourne 200 et `/readyz` expose un statut cohérent (métriques détaillées avec authentification)
 - [ ] Logs structurés présents avec préfixes corrects
 - [ ] Gestion des erreurs API (429, timeout) sans crash
 - [ ] Fallback store (Postgres → filesystem) fonctionnel

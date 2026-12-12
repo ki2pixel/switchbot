@@ -11,13 +11,16 @@ from bs4 import BeautifulSoup
 
 from flask_wtf.csrf import CSRFProtect
 
-from switchbot_dashboard.config_store import StoreError
+from switchbot_dashboard.config_store import JsonStore, StoreError
+from switchbot_dashboard.postgres_store import PostgresStore
 from switchbot_dashboard.quota import ApiQuotaTracker
 from switchbot_dashboard.routes import dashboard_bp
 from switchbot_dashboard.extensions import limiter
 
 
 class MemoryStore:
+    active_backend = "memory"
+
     def __init__(self, initial: dict[str, object]) -> None:
         self._data = copy.deepcopy(initial)
 
@@ -26,6 +29,12 @@ class MemoryStore:
 
     def write(self, new_data: dict[str, object]) -> None:
         self._data = copy.deepcopy(new_data)
+
+
+class DegradedStore(MemoryStore):
+    active_backend = "filesystem"
+    fallback_enabled = True
+    degraded = True
 
 
 class DummyScheduler:
@@ -107,6 +116,7 @@ def _build_app(
     app.secret_key = "test"
     app.config["WTF_CSRF_ENABLED"] = False
     app.config["RATELIMIT_ENABLED"] = False
+    app.config["STATE_DEBUG_TOKEN"] = "test-health-token"
     CSRFProtect(app)
     limiter.init_app(app)
 
@@ -129,6 +139,9 @@ def _build_app(
     return app, settings_store, state_store, scheduler, quota_tracker
 
 
+HEALTH_AUTH_HEADERS = {"Authorization": "Bearer test-health-token"}
+
+
 def _assert_quota_usage(
     state_store: MemoryStore,
     *,
@@ -149,6 +162,32 @@ class FailingStore:
 
     def write(self, _data: dict[str, object]) -> None:
         raise StoreError("boom")
+
+
+class UntouchableDependency:
+    """Fail loudly if a liveness request touches any store or scheduler attribute."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.accessed: list[str] = []
+
+    def __getattr__(self, name: str) -> object:
+        self.accessed.append(name)
+        raise AssertionError(f"healthz accessed {self.label}.{name}")
+
+
+class ClosedPoolPostgresStore(PostgresStore):
+    """Minimal Postgres store double whose pool has already been closed."""
+
+    def __init__(self) -> None:
+        pass
+
+    @property
+    def pool(self) -> object:
+        raise RuntimeError("pool is closed")
+
+    def health_check(self) -> bool:
+        return False
 
 
 def test_update_settings_persists_manual_presets_and_scenes() -> None:
@@ -418,23 +457,28 @@ def test_healthz_returns_static_liveness_payload() -> None:
 
 
 def test_healthz_does_not_touch_stores_or_scheduler() -> None:
-    # Given: failing stores and a stopped scheduler
-    app, _settings_store, _state_store, scheduler, _tracker = _build_app(
+    # Given: stores and a scheduler that record any attribute access
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
         {"automation_enabled": True}
     )
-    failing = FailingStore()
-    app.extensions["settings_store"] = failing
-    app.extensions["state_store"] = failing
-    scheduler.running = False
+    settings_store = UntouchableDependency("settings_store")
+    state_store = UntouchableDependency("state_store")
+    scheduler = UntouchableDependency("scheduler")
+    app.extensions["settings_store"] = settings_store
+    app.extensions["state_store"] = state_store
+    app.extensions["scheduler_service"] = scheduler
 
     # When: the liveness endpoint is queried
     with app.test_client() as client:
         response = client.get("/healthz")
 
-    # Then: liveness remains healthy because it has no dependency
+    # Then: liveness remains healthy and never probes its dependencies
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert response.get_json()["status"] == "ok"
+    assert settings_store.accessed == []
+    assert state_store.accessed == []
+    assert scheduler.accessed == []
 
 
 def test_readyz_returns_scheduler_state_and_tick() -> None:
@@ -448,15 +492,16 @@ def test_readyz_returns_scheduler_state_and_tick() -> None:
     )
     scheduler.running = True
 
-    # When: the readiness endpoint is queried
+    # When: the readiness endpoint is queried with detail authorization
     with app.test_client() as client:
-        response = client.get("/readyz")
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
 
     # Then: the detailed readiness payload is returned and not cached
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "ok"
+    assert payload["scheduler_enabled"] is True
     assert payload["scheduler_running"] is True
     assert payload["automation_enabled"] is True
     assert payload["last_tick"] == last_tick
@@ -470,13 +515,50 @@ def test_readyz_serializes_scheduler_tick_as_valid_iso_z() -> None:
     )
     scheduler.last_tick_time = dt.datetime(2026, 1, 10, 15, 30, tzinfo=dt.timezone.utc)
 
-    # When: /readyz is queried
+    # When: /readyz is queried with detail authorization
     with app.test_client() as client:
-        payload = client.get("/readyz").get_json()
+        payload = client.get("/readyz", headers=HEALTH_AUTH_HEADERS).get_json()
 
     # Then: the timestamp is a valid ISO-8601 Z string (no "+00:00Z")
     assert payload["last_scheduler_tick"] == "2026-01-10T15:30:00Z"
     assert "+00:00Z" not in payload["last_scheduler_tick"]
+
+
+def test_readyz_public_response_is_minimal() -> None:
+    # Given: a healthy application
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+
+    # When: an unauthenticated client queries readiness
+    with app.test_client() as client:
+        response = client.get("/readyz")
+
+    # Then: only the aggregate status and timestamp are exposed
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert set(payload) == {"status", "timestamp_utc"}
+    assert payload["status"] == "ok"
+
+
+def test_readyz_public_error_hides_details() -> None:
+    # Given: failing stores
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": False}
+    )
+    failing = FailingStore()
+    app.extensions["settings_store"] = failing
+    app.extensions["state_store"] = failing
+
+    # When: an unauthenticated client queries readiness
+    with app.test_client() as client:
+        response = client.get("/readyz")
+
+    # Then: the error is reported without internal details
+    assert response.status_code == 503
+    payload = response.get_json()
+    assert payload["status"] == "error"
+    assert "details" not in payload
 
 
 def test_history_api_mock_timestamps_are_valid_iso() -> None:
@@ -522,9 +604,9 @@ def test_readyz_returns_503_when_store_unavailable() -> None:
     app.extensions["settings_store"] = failing
     app.extensions["state_store"] = failing
 
-    # When: the readiness endpoint is queried
+    # When: the readiness endpoint is queried with detail authorization
     with app.test_client() as client:
-        response = client.get("/readyz")
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
 
     # Then: readiness fails with a non-cacheable JSON error
     assert response.status_code == 503
@@ -534,23 +616,221 @@ def test_readyz_returns_503_when_store_unavailable() -> None:
     assert payload["details"] == "store_unavailable"
 
 
-def test_readyz_returns_503_when_scheduler_stopped() -> None:
+def test_readyz_returns_503_when_scheduler_stopped(monkeypatch) -> None:
     # Given: the scheduler is enabled but its service is not running
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
     app, _settings_store, _state_store, scheduler, _tracker = _build_app(
         {"automation_enabled": True}
     )
     scheduler.running = False
 
-    # When: the readiness endpoint is queried
+    # When: the readiness endpoint is queried with detail authorization
     with app.test_client() as client:
-        response = client.get("/readyz")
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
 
-    # Then: the endpoint reports an unhealthy scheduler
+    # Then: HTTP and JSON both report the degraded scheduler
     assert response.status_code == 503
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
-    assert payload["status"] == "ok"
+    assert payload["status"] == "degraded"
+    assert payload["scheduler_enabled"] is True
     assert payload["scheduler_running"] is False
+
+
+def test_readyz_returns_503_when_state_store_degraded(monkeypatch) -> None:
+    # Given: only the state store has switched to its fallback
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    app.extensions["state_store"] = DegradedStore({})
+
+    # When: the readiness endpoint is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: both stores contribute to readiness and the payload agrees
+    assert response.status_code == 503
+    payload = response.get_json()
+    assert payload["status"] == "degraded"
+    assert payload["store_degraded"] is True
+    assert payload["settings_store_degraded"] is False
+    assert payload["state_store_degraded"] is True
+    assert payload["state_store_backend"] == "filesystem"
+    assert payload["store_fallback_enabled"] is True
+
+
+def test_readyz_returns_503_when_postgres_disconnected(monkeypatch) -> None:
+    # Given: two Postgres-configured stores, one of which fails its health check
+    monkeypatch.setenv("STORE_BACKEND", "postgres")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    unhealthy_primary = MagicMock(spec=PostgresStore)
+    unhealthy_primary.health_check.return_value = False
+    settings_store = MagicMock()
+    settings_store.primary = unhealthy_primary
+    settings_store.degraded = False
+    settings_store.active_backend = "postgres"
+    settings_store.fallback_enabled = False
+    settings_store.read.return_value = {"automation_enabled": True}
+    app.extensions["settings_store"] = settings_store
+
+    healthy_primary = MagicMock(spec=PostgresStore)
+    healthy_primary.health_check.return_value = True
+    state_store = MagicMock()
+    state_store.primary = healthy_primary
+    state_store.degraded = False
+    state_store.active_backend = "postgres"
+    state_store.fallback_enabled = False
+    state_store.read.return_value = {}
+    app.extensions["state_store"] = state_store
+
+    # When: the readiness endpoint is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: HTTP and JSON agree on the degraded Postgres dependency
+    assert response.status_code == 503
+    payload = response.get_json()
+    assert payload["status"] == "degraded"
+    assert payload["postgres_configured"] is True
+    assert payload["postgres_connected"] is False
+    assert payload["settings_store_backend"] == "postgres"
+    assert payload["state_store_backend"] == "postgres"
+
+
+def test_readyz_probes_shared_postgres_pool_once(monkeypatch) -> None:
+    # Given: two stores sharing the same Postgres pool
+    monkeypatch.setenv("STORE_BACKEND", "postgres")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    shared_pool = object()
+    settings_primary = MagicMock(spec=PostgresStore)
+    settings_primary.pool = shared_pool
+    settings_primary.health_check.return_value = True
+    state_primary = MagicMock(spec=PostgresStore)
+    state_primary.pool = shared_pool
+    state_primary.health_check.return_value = True
+
+    settings_store = MagicMock()
+    settings_store.primary = settings_primary
+    settings_store.degraded = False
+    settings_store.active_backend = "postgres"
+    settings_store.fallback_enabled = False
+    settings_store.read.return_value = {"automation_enabled": True}
+    app.extensions["settings_store"] = settings_store
+
+    state_store = MagicMock()
+    state_store.primary = state_primary
+    state_store.degraded = False
+    state_store.active_backend = "postgres"
+    state_store.fallback_enabled = False
+    state_store.read.return_value = {}
+    app.extensions["state_store"] = state_store
+
+    # When: readiness is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: the shared pool is probed once and the result is reused
+    assert response.status_code == 200
+    settings_primary.health_check.assert_called_once_with()
+    state_primary.health_check.assert_not_called()
+
+
+def test_readyz_handles_closed_postgres_pool(monkeypatch) -> None:
+    # Given: Postgres targets whose pool property raises after closure
+    monkeypatch.setenv("STORE_BACKEND", "postgres")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    for name, payload in (
+        ("settings_store", {"automation_enabled": True}),
+        ("state_store", {}),
+    ):
+        store = MagicMock()
+        store.primary = ClosedPoolPostgresStore()
+        store.degraded = False
+        store.active_backend = "postgres"
+        store.fallback_enabled = False
+        store.read.return_value = payload
+        app.extensions[name] = store
+
+    # When: readiness is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: the closed pool degrades readiness instead of raising a 500
+    assert response.status_code == 503
+    payload = response.get_json()
+    assert payload["status"] == "degraded"
+    assert payload["postgres_configured"] is True
+    assert payload["postgres_connected"] is False
+
+
+def test_readyz_reports_filesystem_backend_without_postgres_failure(
+    monkeypatch, tmp_path
+) -> None:
+    # Given: a non-production app explicitly configured with filesystem stores
+    monkeypatch.setenv("STORE_BACKEND", "filesystem")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    settings_path = tmp_path / "settings.json"
+    state_path = tmp_path / "state.json"
+    settings_path.write_text('{"automation_enabled": true}', encoding="utf-8")
+    state_path.write_text('{"last_tick": "2026-01-10T15:30:00+00:00"}', encoding="utf-8")
+    app.extensions["settings_store"] = JsonStore(str(settings_path))
+    app.extensions["state_store"] = JsonStore(str(state_path))
+
+    # When: the readiness endpoint is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: filesystem is a healthy configured backend, not a Postgres outage
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "ok"
+    assert payload["postgres_configured"] is False
+    assert payload["postgres_connected"] is False
+    assert payload["active_store_backend"] == "filesystem"
+    assert payload["settings_store_backend"] == "filesystem"
+    assert payload["state_store_backend"] == "filesystem"
+    assert payload["store_degraded"] is False
+
+
+def test_readyz_accepts_filesystem_startup_fallback(monkeypatch, tmp_path) -> None:
+    # Given: STORE_BACKEND=postgres but a non-production startup fallback to filesystem
+    monkeypatch.setenv("STORE_BACKEND", "postgres")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "true")
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    settings_path = tmp_path / "settings.json"
+    state_path = tmp_path / "state.json"
+    settings_path.write_text('{"automation_enabled": true}', encoding="utf-8")
+    state_path.write_text("{}", encoding="utf-8")
+    app.extensions["settings_store"] = JsonStore(str(settings_path))
+    app.extensions["state_store"] = JsonStore(str(state_path))
+
+    # When: the readiness endpoint is queried with detail authorization
+    with app.test_client() as client:
+        response = client.get("/readyz", headers=HEALTH_AUTH_HEADERS)
+
+    # Then: the usable filesystem fallback is not reported as a Postgres outage
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "ok"
+    assert payload["postgres_configured"] is False
+    assert payload["postgres_connected"] is False
+    assert payload["active_store_backend"] == "filesystem"
+    assert payload["store_degraded"] is False
 
 
 def test_history_api_data_returns_empty_payload_when_service_has_no_rows() -> None:

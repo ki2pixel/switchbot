@@ -239,19 +239,27 @@ Les fenêtres horaires sont évaluées dans le fuseau configuré :
 {"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
 ```
 
-- `GET /readyz` : **readiness** profonde. Réponse :
+- `GET /readyz` : **readiness** profonde. Réponse publique minimale (`status`, `timestamp_utc`) ; le payload détaillé ci-dessous exige une session authentifiée ou `Authorization: Bearer $STATE_DEBUG_TOKEN`.
 
 ```json
 {
   "status": "ok",
+  "scheduler_enabled": true,
   "scheduler_running": true,
   "automation_enabled": true,
   "last_tick": "2026-11-04T14:30:00Z",
   "last_scheduler_tick": "2026-11-04T14:30:00Z",
   "average_tick_duration_seconds": 0.0231,
+  "postgres_configured": true,
   "postgres_connected": true,
-  "store_degraded": false,
+  "settings_store_backend": "postgres",
+  "state_store_backend": "postgres",
   "active_store_backend": "postgres",
+  "settings_store_degraded": false,
+  "state_store_degraded": false,
+  "store_degraded": false,
+  "settings_store_fallback_enabled": false,
+  "state_store_fallback_enabled": false,
   "store_fallback_enabled": false,
   "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
@@ -296,8 +304,9 @@ python scripts/migrate_to_postgres.py \
 # Test de configuration (liveness)
 curl -s https://votre-instance-render.com/healthz | jq '.status == "ok"'
 
-# Diagnostic de readiness (PostgreSQL, stores, scheduler)
-curl -s https://votre-instance-render.com/readyz | jq
+# Diagnostic de readiness détaillé (session authentifiée ou Bearer token)
+curl -s -H "Authorization: Bearer $STATE_DEBUG_TOKEN" \
+  https://votre-instance-render.com/readyz | jq
 
 # Logs d'automatisation
 tail -f logs/app.log | grep "\[automation\]"

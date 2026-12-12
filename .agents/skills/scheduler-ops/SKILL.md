@@ -21,7 +21,7 @@ Déclencher ce skill pour manipuler APScheduler en toute sécurité.
  scheduler = current_app.extensions["scheduler_service"]
  scheduler.is_running()
  ```
-- Consulter `/healthz` pour confirmer `last_tick` et `last_scheduler_tick`.
+- Consulter `/readyz` pour confirmer `last_tick` et `last_scheduler_tick` (`/healthz` est une liveness statique sans état scheduler).
 - Script diagnostic : `.agents/skills/scheduler-ops/scripts/scheduler_snapshot.py` → `python .agents/skills/scheduler-ops/scripts/scheduler_snapshot.py > debug/scheduler.json`.
 - Checklist détaillée : `references/scheduler_checklist.md` (reschedule, pause, restart, incidents).
 

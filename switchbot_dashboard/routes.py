@@ -457,20 +457,94 @@ def _no_store(response: Any) -> Any:
     return response
 
 
-def _store_connectivity(settings_store: Any) -> tuple[bool, bool]:
-    """Return ``(postgres_configured, postgres_connected)`` for health reporting."""
-    postgres_configured = (
-        os.environ.get("STORE_BACKEND", "postgres").strip().lower() == "postgres"
-    )
-    postgres_primary = getattr(settings_store, "primary", settings_store)
+def _postgres_target(store: Any) -> PostgresStore | None:
+    """Return the primary Postgres store when Postgres is the active backend."""
+    postgres_primary = getattr(store, "primary", store)
+    if not isinstance(postgres_primary, PostgresStore):
+        return None
+    if getattr(store, "active_backend", None) == "filesystem":
+        return None
+    return postgres_primary
 
-    if isinstance(postgres_primary, PostgresStore):
-        return postgres_configured, bool(postgres_primary.health_check())
-    if isinstance(postgres_primary, JsonStore):
-        return postgres_configured, False
-    # MemoryStore and other test doubles default to healthy so mock-based
-    # tests do not fail with a spurious 503.
-    return postgres_configured, True
+
+def _store_runtime_state(
+    store: Any, *, postgres_probe: bool | None = None
+) -> dict[str, Any]:
+    """Return the readiness-relevant state of a settings or state store."""
+    postgres_target = _postgres_target(store)
+    if postgres_target is None:
+        postgres_configured = False
+        postgres_connected = False
+    else:
+        postgres_configured = True
+        postgres_connected = (
+            postgres_probe
+            if postgres_probe is not None
+            else bool(postgres_target.health_check())
+        )
+    postgres_primary = getattr(store, "primary", store)
+    backend = getattr(store, "active_backend", None)
+    if not isinstance(backend, str):
+        if isinstance(postgres_primary, PostgresStore):
+            backend = "postgres"
+        elif isinstance(postgres_primary, JsonStore):
+            backend = "filesystem"
+        else:
+            backend = "unknown"
+    return {
+        "postgres_configured": postgres_configured,
+        "postgres_connected": postgres_connected,
+        "degraded": bool(getattr(store, "degraded", False)),
+        "backend": backend,
+        "fallback_enabled": bool(getattr(store, "fallback_enabled", False)),
+    }
+
+
+def _collect_store_health(settings_store: Any, state_store: Any) -> dict[str, Any]:
+    """Aggregate readiness signals from both the settings and state stores."""
+    settings_target = _postgres_target(settings_store)
+    state_target = _postgres_target(state_store)
+    shared_probe = None
+    if settings_target is not None and state_target is not None:
+        same_store = settings_target is state_target
+        same_pool = False
+        if not same_store:
+            try:
+                same_pool = settings_target.pool is state_target.pool
+            except Exception:
+                # A closed pool must degrade readiness, not raise a 500.
+                same_pool = False
+        if same_store or same_pool:
+            shared_probe = bool(settings_target.health_check())
+
+    settings = _store_runtime_state(settings_store, postgres_probe=shared_probe)
+    state = _store_runtime_state(state_store, postgres_probe=shared_probe)
+    postgres_checks = [
+        item for item in (settings, state) if item["postgres_configured"]
+    ]
+    settings_backend = settings["backend"]
+    state_backend = state["backend"]
+    return {
+        "postgres_configured": bool(postgres_checks),
+        "postgres_connected": (
+            all(item["postgres_connected"] for item in postgres_checks)
+            if postgres_checks
+            else False
+        ),
+        "settings_store_degraded": settings["degraded"],
+        "state_store_degraded": state["degraded"],
+        "settings_store_backend": settings_backend,
+        "state_store_backend": state_backend,
+        "active_store_backend": (
+            settings_backend if settings_backend == state_backend else "mixed"
+        ),
+        "settings_store_fallback_enabled": settings["fallback_enabled"],
+        "state_store_fallback_enabled": state["fallback_enabled"],
+        "store_fallback_enabled": (
+            settings["fallback_enabled"] or state["fallback_enabled"]
+        ),
+        "store_degraded": settings["degraded"] or state["degraded"],
+    }
 
 
 def _read_health_snapshot(
@@ -498,33 +572,30 @@ def _read_health_snapshot(
 
 def _build_health_payload(
     *,
-    settings_store: Any,
     snapshot: dict[str, Any],
+    store_health: dict[str, Any],
+    scheduler_enabled: bool,
     timestamp: str,
-    postgres_configured: bool,
-    postgres_connected: bool,
-    store_degraded: bool,
     last_scheduler_tick: str | None,
     average_tick_duration: float,
 ) -> dict[str, Any]:
     """Build the /readyz readiness JSON payload."""
-    status = "ok"
-    if (postgres_configured and not postgres_connected) or store_degraded:
-        status = "degraded"
+    unhealthy = (
+        (
+            store_health["postgres_configured"]
+            and not store_health["postgres_connected"]
+        )
+        or store_health["store_degraded"]
+        or (scheduler_enabled and not snapshot["scheduler_running"])
+    )
 
     return {
-        "status": status,
-        "scheduler_running": snapshot["scheduler_running"],
-        "automation_enabled": snapshot["automation_enabled"],
-        "last_tick": snapshot["last_tick"],
+        "status": "degraded" if unhealthy else "ok",
+        **snapshot,
+        "scheduler_enabled": scheduler_enabled,
         "last_scheduler_tick": last_scheduler_tick,
         "average_tick_duration_seconds": round(average_tick_duration, 4),
-        "postgres_connected": postgres_connected,
-        "store_degraded": store_degraded,
-        "active_store_backend": getattr(settings_store, "active_backend", "unknown"),
-        "store_fallback_enabled": bool(
-            getattr(settings_store, "fallback_enabled", False)
-        ),
+        **store_health,
         "timestamp_utc": timestamp,
     }
 
@@ -546,6 +617,23 @@ def healthz() -> Any:
     return _no_store(response)
 
 
+def _readyz_details_authorized() -> bool:
+    """Return True for a logged-in session or the debug Bearer token."""
+    if session.get("logged_in"):
+        return True
+
+    expected_token = current_app.config.get("STATE_DEBUG_TOKEN")
+    auth_header = request.headers.get("Authorization", "")
+    if not expected_token or not auth_header.startswith("Bearer "):
+        return False
+
+    provided_token = auth_header[7:].strip()
+    return hmac.compare_digest(
+        provided_token.encode("utf-8"),
+        expected_token.encode("utf-8"),
+    )
+
+
 @dashboard_bp.get("/readyz")
 def readyz() -> Any:
     app = current_app
@@ -559,20 +647,15 @@ def readyz() -> Any:
         app, settings_store, state_store, scheduler_service
     )
     if snapshot is None:
-        return _no_store(
-            _json_response(
-                app,
-                {
-                    "status": "error",
-                    "details": error or "unexpected_failure",
-                    "timestamp_utc": timestamp,
-                },
-                503,
-            )
-        )
+        error_payload: dict[str, Any] = {
+            "status": "error",
+            "timestamp_utc": timestamp,
+        }
+        if _readyz_details_authorized():
+            error_payload["details"] = error or "unexpected_failure"
+        return _no_store(_json_response(app, error_payload, 503))
 
-    postgres_configured, postgres_connected = _store_connectivity(settings_store)
-    store_degraded = bool(getattr(settings_store, "degraded", False))
+    store_health = _collect_store_health(settings_store, state_store)
 
     last_scheduler_tick = None
     if getattr(scheduler_service, "last_tick_time", None) is not None:
@@ -583,24 +666,23 @@ def readyz() -> Any:
     if automation_service:
         average_tick_duration = getattr(automation_service, "average_tick_duration", 0.0)
 
-    payload = _build_health_payload(
-        settings_store=settings_store,
-        snapshot=snapshot,
-        timestamp=timestamp,
-        postgres_configured=postgres_configured,
-        postgres_connected=postgres_connected,
-        store_degraded=store_degraded,
-        last_scheduler_tick=last_scheduler_tick,
-        average_tick_duration=average_tick_duration,
-    )
-
     scheduler_enabled = (
         os.environ.get("SCHEDULER_ENABLED", "true").strip().lower() == "true"
     )
-    status_code = 503 if (
-        (postgres_configured and not postgres_connected)
-        or (scheduler_enabled and not snapshot["scheduler_running"])
-    ) else 200
+    payload = _build_health_payload(
+        snapshot=snapshot,
+        store_health=store_health,
+        scheduler_enabled=scheduler_enabled,
+        timestamp=timestamp,
+        last_scheduler_tick=last_scheduler_tick,
+        average_tick_duration=average_tick_duration,
+    )
+    status_code = 503 if payload["status"] != "ok" else 200
+    if not _readyz_details_authorized():
+        payload = {
+            "status": payload["status"],
+            "timestamp_utc": payload["timestamp_utc"],
+        }
 
     return _no_store(_json_response(app, payload, status_code))
 

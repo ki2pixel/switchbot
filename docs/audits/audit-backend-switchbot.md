@@ -147,7 +147,7 @@ Endpoint exempté de l'auth session (par design, token Bearer + comparaison cons
 |---|---|---|
 | SEC-08 | CSP permissive | `script-src/style-src 'unsafe-inline'` (`__init__.py`). Autoescape Jinja partout (aucun `\| safe` trouvé), mais passer à des nonces/hashes réduirait le risque XSS résiduel. |
 | SEC-09 | Erreurs API brutes dans les flashs | `routes.py` affiche `str(exc)` (corps SwitchBot avec IDs d'appareils) et le stocke dans `last_error`. Mapper vers des messages génériques + log détaillé. |
-| SEC-10 | `/healthz` non authentifié | Divulgue l'état opérationnel (postgres, scheduler). Acceptable en interne ; à durcir si exposition publique (token ou réseau privé). |
+| SEC-10 | `/readyz` public minimal | La réponse non authentifiée ne contient que `status` et `timestamp_utc` ; le détail (postgres, scheduler, stores) exige une session authentifiée ou le Bearer `STATE_DEBUG_TOKEN`. `/healthz` est une liveness statique sans état interne. |
 | SEC-11 | Réinitialisation de quota en jour UTC | `quota.py` : vérifier que la fenêtre de reset SwitchBot est bien minuit UTC, sinon compteurs décalés. |
 | OPS-02 | Dépendances non épinglées | `requirements.txt` en plages (`Flask>=2.3,<4`), pas de lock/hashes ; `redis` (déprécié) et `beautifulsoup4` (tests uniquement) installés en production ; image `python:3.11-slim` non pinnée par digest. Reco : `pip-compile`/uv + extras `dev`, pin par digest. |
 | OPS-03 | Observabilité limitée | Pas de métriques, pas de request-id, logs non structurés. Reco : logs JSON, corrélation requête, export Prometheus minimal (`/metrics` protégé). |
