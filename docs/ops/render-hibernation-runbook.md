@@ -98,8 +98,11 @@ Passer le service en **Starter** (~7 $/mois) supprime l’hibernation. C’est l
 
 - `GET /healthz` : liveness statique, sans PostgreSQL/scheduler, `Cache-Control: no-store`.
 - `GET /readyz` : readiness profonde (PostgreSQL, stores, scheduler), `503` si une dépendance critique est indisponible.
-- Configurer le `healthCheckPath` Render sur `/healthz` (actuellement vide sur le service).
-- Ajouter un monitor de contrôle sur `/login` ou une page réelle.
+- Configurer le `healthCheckPath` Render sur `/healthz` (fait le 12 décembre 2026). Render envoie alors un `GET /healthz` toutes les ~5 s ; ces requêtes sont visibles dans les logs avec l’UA `Render/1.0`.
+- Ajouter un **second monitor UptimeRobot Keyword GET** sur `/readyz` (mot-clé `"status": "ok"`, intervalle 5 min). Le monitor `/healthz` ne couvre que la liveness : sans ce second monitor, une panne PostgreSQL, store ou scheduler ne déclenche aucune alerte.
+- Ajouter éventuellement un monitor de contrôle sur `/login` ou une page réelle.
+
+**Quota Render Free** : le health check Render toutes les ~5 s et le monitor UptimeRobot toutes les 5 min maintiennent l’instance éveillée en continu, soit ~744 h en décembre pour un quota de 750 h. La marge est d’environ 6 h : un seul service free, et chaque deploy ajoute quelques minutes de chevauchement. Surveiller Billing ; si la marge devient insuffisante, passer en Starter.
 
 ---
 
@@ -108,7 +111,8 @@ Passer le service en **Starter** (~7 $/mois) supprime l’hibernation. C’est l
 - [ ] `GET /healthz` → 200, `{"status":"ok"}`, `Cache-Control: no-store`, `X-Render-Origin-Server: gunicorn`.
 - [ ] `GET /readyz` → 200 avec le payload détaillé.
 - [ ] UptimeRobot → prochain check en **GET** `/healthz`, statut 200.
-- [ ] Attendre > 15 min sans trafic : aucune nouvelle instance, aucun `SIGTERM`, aucun 503.
+- [ ] UptimeRobot → second monitor **GET** `/readyz`, statut 200.
+- [ ] Attendre > 15 min sans intervention : aucune nouvelle instance, aucun `SIGTERM`, aucun 503. Vérifier les GET UptimeRobot dans les logs Render.
 - [ ] Render Events : aucun deploy/suspend/crash inattendu.
 - [ ] Billing : consommation des 750 h surveillée si free.
 - [ ] Logs : aucun `WORKER TIMEOUT`, `SIGTERM` ou OOM.

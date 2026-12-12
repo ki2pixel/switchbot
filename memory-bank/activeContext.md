@@ -11,7 +11,13 @@
   - Code : branche `fix/healthz-liveness-readiness`, commit `0a23177` ; `/healthz` devient une liveness statique sans dépendance, `/readyz` reprend la readiness profonde (PostgreSQL/stores/scheduler), `Cache-Control: no-store` sur les deux.
   - Tests : **328 passed, 1 skipped** ; `ruff check switchbot_dashboard tests` OK.
   - Docs : ajout du runbook `docs/ops/render-hibernation-runbook.md` et alignement de `docs/core/deployment.md`, `docs/core/configuration.md`, `docs/ops/troubleshooting.md`, `docs/architecture/storage-layer.md`, `docs/architecture/quota-management.md`, `docs/ops/testing-strategy.md`, `docs/guides/monitoring-dashboard.md`.
-  - Reste à faire : push/PR, déploiement, configurer `healthCheckPath=/healthz` sur Render, passer UptimeRobot en **Keyword GET** sur `/healthz` (mot-clé `"status": "ok"`), vérifier >15 min sans `SIGTERM`/nouvelle instance. Si le free ne tient pas, passer en Starter.
+  - Déploiement : PR [#1](https://github.com/ki2pixel/switchbot/pull/1) mergée (squash) sur `main` → commit `4811aa0` ; workflow GitHub Actions `48998267985` succès (tests, build GHCR, deploy API Render).
+  - Production : deploy Render `dep-dcenff7f3r2c73d9caug` `live` à **16:35:23Z** (image `ghcr.io/ki2pixel/switchbot:latest`, digest `sha256:0ed118...`) ; `GET /healthz` 200 minimal + `no-store` + `X-Render-Origin-Server: gunicorn` (~0,59 s), `GET /readyz` 200 détaillé (`postgres_connected: true`, `scheduler_running: true`), `HEAD /healthz` 200.
+  - Render : `healthCheckPath=/healthz` actif ; probes `GET /healthz` toutes les ~5 s (UA `Render/1.0`, 285 probes en 21 min).
+  - UptimeRobot : monitor **Keyword GET** 5 min sur `/healthz` confirmé dans les logs (4 GET 200 entre 16:38:46 et 16:53:59, UA `UptimeRobot/2.0`).
+  - Surveillance 21 min (16:37:46 → 16:58:46) : **PASS**, instance `srv-d7b8s5c50q8c7391rph0-wbss7` (`createdAt 16:35:10Z`) inchangée, `RUNNING`/`ready`, 0 incident, 0 `SIGTERM`, 0 spin-down.
+  - Quota : instance maintenue éveillée (~744 h/mois) pour 750 h ; marge ~6 h, un seul service free. Surveiller Billing.
+  - Reste à faire : ajouter le second monitor UptimeRobot **Keyword GET** sur `/readyz` (sinon aucune alerte PostgreSQL/store/scheduler), surveiller le quota, passer en Starter si nécessaire.
 
 ## Session 2026-11-16 — Optimisation règles Antigravity et indexation projet
 - **[2026-11-16 21:57:00] - Élimination définitive des alertes de token limit IDE et réduction de 67% d'empreinte** :

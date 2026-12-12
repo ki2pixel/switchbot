@@ -1,5 +1,16 @@
 # Progrès du Projet - SwitchBot Dashboard
 
+## Séparation liveness/readiness + incident Render — 2026-12-12
+- [x] [2026-12-12 17:59:15] - `/healthz` transformé en liveness statique sans PostgreSQL/store/scheduler ; `/readyz` conserve la readiness profonde et les `503` ; `Cache-Control: no-store` sur les deux.
+- [x] [2026-12-12 17:59:15] - Tests adaptés et complétés ; validation `pytest` → **328 passed, 1 skipped**, `ruff check switchbot_dashboard tests` OK.
+- [x] [2026-12-12 17:59:15] - PR [#1](https://github.com/ki2pixel/switchbot/pull/1) mergée sur `main` (commit `4811aa0`) ; workflow GitHub Actions `48998267985` succès (tests + build GHCR + deploy Render API).
+- [x] [2026-12-12 17:59:15] - Deploy Render `dep-dcenff7f3r2c73d9caug` `live` à 16:35:23Z ; validation prod : `/healthz` 200 minimal + `no-store`, `/readyz` 200 détaillé, `HEAD /healthz` 200.
+- [x] [2026-12-12 17:59:15] - `healthCheckPath=/healthz` actif ; probes Render `GET /healthz` toutes les ~5 s (UA `Render/1.0`).
+- [x] [2026-12-12 17:59:15] - Monitor UptimeRobot Keyword GET 5 min confirmé (4 GET 200 entre 16:38:46 et 16:53:59, UA `UptimeRobot/2.0`).
+- [x] [2026-12-12 17:59:15] - Surveillance 21 min : **PASS**, instance `srv-d7b8s5c50q8c7391rph0-wbss7` inchangée, 0 incident, 0 `SIGTERM`, 0 spin-down.
+- [ ] Ajouter un second monitor UptimeRobot Keyword GET sur `/readyz` pour alerter sur PostgreSQL/store/scheduler.
+- [ ] Surveiller le quota Render Free (~744 h/mois pour 750 h, marge ~6 h) ; passer en Starter si la marge ou la fiabilité l'exigent.
+
 ## Correctif régulation thermique setAll — 2026-11-09
 - [x] [2026-11-09 23:23:08] - Normalisation de la température `setAll` en entier (`24` au lieu de `24.0`) dans `automation.py` et `routes.py`.
 - [x] [2026-11-09 23:23:08] - Idempotence durcie : mode stocké normalisé via `_safe_int` et paramètre legacy `24.0,...` réémis une fois, puis remplacé par la forme canonique `24,...`.

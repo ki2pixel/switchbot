@@ -193,9 +193,9 @@ curl https://votre-app.onrender.com/readyz
 - `store_degraded == true` ou `postgres_connected == false` → Critique
 - `store_fallback_enabled == true` en production → À vérifier (bascule JSON éphémère)
 
-**Configuration Render** : renseigner `Settings → Health Check Path` avec `/healthz`. Le service `switchbot:latest` avait `healthCheckPath: ""` au 11 décembre 2026 ; c'est une lacune à corriger.
+**Configuration Render** : renseigner `Settings → Health Check Path` avec `/healthz`. Le service `switchbot:latest` avait `healthCheckPath: ""` au 11 décembre 2026 ; la valeur est `/healthz` depuis le 12 décembre 2026. Render envoie alors un `GET /healthz` toutes les ~5 s.
 
-**Configuration UptimeRobot** : utiliser un monitor **Keyword GET** sur `/healthz` (mot-clé `"status": "ok"`), pas un HTTP(s) HEAD. Sur Render Free, les HEAD ne maintiennent pas le service éveillé de façon fiable. Voir le runbook [`ops/render-hibernation-runbook.md`](../ops/render-hibernation-runbook.md).
+**Configuration UptimeRobot** : utiliser un monitor **Keyword GET** sur `/healthz` (mot-clé `"status": "ok"`), pas un HTTP(s) HEAD. Sur Render Free, les HEAD ne maintiennent pas le service éveillé de façon fiable. Ajouter un **second monitor Keyword GET** sur `/readyz` (même mot-clé) : `/healthz` ne couvre que la liveness, `/readyz` alerte sur PostgreSQL, les stores et le scheduler. Voir le runbook [`ops/render-hibernation-runbook.md`](../ops/render-hibernation-runbook.md).
 
 ### Logs structurés
 
