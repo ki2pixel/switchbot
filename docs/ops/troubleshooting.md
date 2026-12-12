@@ -161,31 +161,12 @@ SCHEDULER_ENABLED=true             # Active/désactive le scheduler
 [history]   # Service d'historique, batch insert
 ```
 
-### Health Check `/healthz`
+### Health Checks `/healthz` et `/readyz`
 
-```python
-# switchbot_dashboard/routes.py
-@dashboard_bp.get("/healthz")
-def healthz() -> Any:
-    """Endpoint de monitoring pour les systèmes externes."""
-    # Lecture des stores, health check PostgreSQL, état scheduler...
-    payload = {
-        "status": status,  # ok / degraded / error
-        "scheduler_running": scheduler_running,
-        "automation_enabled": automation_enabled,
-        "last_tick": last_tick,
-        "last_scheduler_tick": last_scheduler_tick,
-        "average_tick_duration_seconds": round(average_tick_duration, 4),
-        "postgres_connected": postgres_connected,
-        "store_degraded": store_degraded,
-        "active_store_backend": getattr(settings_store, "active_backend", "unknown"),
-        "store_fallback_enabled": bool(getattr(settings_store, "fallback_enabled", False)),
-        "timestamp_utc": timestamp,
-    }
-    return app.response_class(json.dumps(payload) + "\n", mimetype="application/json", status=status_code)
-```
+- `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint utilisé par Render et UptimeRobot.
+- `GET /readyz` : **readiness** profonde. Renvoie `503` si PostgreSQL est configuré mais injoignable, si le store est dégradé, ou si le scheduler est activé mais arrêté. Les compteurs de quota ne font pas partie de la réponse.
 
-Le endpoint renvoie `503` si PostgreSQL est configuré mais injoignable, si le store est dégradé, ou si le scheduler est activé mais arrêté. Les compteurs de quota ne font pas partie de la réponse.
+Un `503` avec `X-Render-Routing: hibernate-wake-error` n'est **pas** un 503 applicatif : il est produit par l'edge Render avant Flask. Voir le runbook [`render-hibernation-runbook.md`](render-hibernation-runbook.md).
 
 ## Les Pièges : Erreurs Communes à Éviter
 
@@ -228,8 +209,7 @@ tail -f logs/app.log | grep "\[automation\]"
 # Logs API avec retries
 grep "\[api\]" logs/app.log | grep "retry\|fallback"
 
-# Vérifier l'état du quota
-curl http://localhost:5000/healthz | jq '.api_requests_*'
+# Vérifier l'état du quota via la page /quota (authentification requise)
 ```
 
 ## Tests de Validation
@@ -258,7 +238,7 @@ python -m pytest tests/test_config_store_failover.py tests/test_postgres_store.p
 - L'en-tête `Strict-Transport-Security` est absent des réponses.
 - Le log de démarrage affiche `[store] Runtime filesystem fallback configured …`
   alors que `STORE_RUNTIME_FALLBACK` n'est pas activé.
-- `/healthz` renvoie `"store_fallback_enabled": true` sans opt-in explicite.
+- `/readyz` renvoie `"store_fallback_enabled": true` sans opt-in explicite.
 
 Cause : `FLASK_DEBUG=1` traîné depuis le `.env` local. Depuis la remédiation V2,
 `create_app()` force `app.debug=False` dès qu'un serveur WSGI est détecté
@@ -270,7 +250,7 @@ variable doit tout de même être retirée du dashboard d'hébergement.
 - [ ] `LOG_LEVEL=info` (pas `debug` en production)
 - [ ] `FLASK_DEBUG` absent ou `0`
 - [ ] `STORE_RUNTIME_FALLBACK` absent ou `false`
-- [ ] Health check `/healthz` accessible depuis monitoring
+- [ ] Liveness `/healthz` et readiness `/readyz` accessibles depuis le monitoring
 - [ ] Variables d'environnement `.env` configurées
 - [ ] Configuration `config/settings.json` validée
 - [ ] Backup `state.json`/`settings.json`

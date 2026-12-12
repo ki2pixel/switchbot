@@ -14,7 +14,7 @@ La solution repose sur trois piliers :
 
 1. **Dockerfile** : Image Python 3.11-slim avec Gunicorn, worker unique obligatoire pour éviter les ticks APScheduler dupliqués
 2. **GitHub Actions** : Build + push sur GHCR, puis webhook Render avec fallback API
-3. **Render** : Service Web avec santé intégrée via `/healthz`, logs structurés et variables d'environnement sécurisées
+3. **Render** : Service Web avec liveness `/healthz` et readiness `/readyz`, logs structurés et variables d'environnement sécurisées
 
 Le flux est simple : push → build → deploy → monitor. Aucune intervention manuelle après la configuration initiale.
 
@@ -152,15 +152,24 @@ Nous séparons la réception du trafic HTTP de l'exécution du planificateur à 
 
 ## Monitoring santé intégré
 
-### Endpoint `/healthz`
+### Endpoints `/healthz` et `/readyz`
 
-L'application expose un endpoint de santé complet :
+L'application expose deux endpoints distincts :
+
+- `GET /healthz` : **liveness** statique, sans PostgreSQL, sans store, sans scheduler. Réponse `200 {"status":"ok"}` avec `Cache-Control: no-store`. C'est l'endpoint à utiliser pour Render et UptimeRobot.
+- `GET /readyz` : **readiness** profonde. Vérifie PostgreSQL, les stores et le scheduler ; retourne `503` si une dépendance critique est indisponible.
 
 ```bash
 curl https://votre-app.onrender.com/healthz
+curl https://votre-app.onrender.com/readyz
 ```
 
-**Réponse attendue** :
+**Réponse `/healthz`** :
+```json
+{"status": "ok", "timestamp_utc": "2026-11-04T14:30:05+00:00"}
+```
+
+**Réponse `/readyz`** :
 ```json
 {
   "status": "ok",
@@ -173,16 +182,20 @@ curl https://votre-app.onrender.com/healthz
   "store_degraded": false,
   "active_store_backend": "postgres",
   "store_fallback_enabled": false,
-  "timestamp_utc": "2026-11-04T14:30:05Z"
+  "timestamp_utc": "2026-11-04T14:30:05+00:00"
 }
 ```
 
-**Alertes recommandées** :
+**Alertes recommandées** (sur `/readyz`) :
 - `status != "ok"` → Critique
 - `scheduler_running == false` → Avertissement
 - `last_tick` > 10 minutes → Critique
 - `store_degraded == true` ou `postgres_connected == false` → Critique
 - `store_fallback_enabled == true` en production → À vérifier (bascule JSON éphémère)
+
+**Configuration Render** : renseigner `Settings → Health Check Path` avec `/healthz`. Le service `switchbot:latest` avait `healthCheckPath: ""` au 11 décembre 2026 ; c'est une lacune à corriger.
+
+**Configuration UptimeRobot** : utiliser un monitor **Keyword GET** sur `/healthz` (mot-clé `"status": "ok"`), pas un HTTP(s) HEAD. Sur Render Free, les HEAD ne maintiennent pas le service éveillé de façon fiable. Voir le runbook [`ops/render-hibernation-runbook.md`](../ops/render-hibernation-runbook.md).
 
 ### Logs structurés
 

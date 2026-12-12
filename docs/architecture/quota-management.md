@@ -240,10 +240,10 @@ Le comptage est centralisé dans `SwitchBotClient` : chaque réponse API met à 
 
 ### Health Check Intégré
 ```bash
-curl http://localhost:5000/healthz | jq '{status, active_store_backend, store_degraded}'
+curl http://localhost:5000/readyz | jq '{status, active_store_backend, store_degraded}'
 ```
 
-`/healthz` expose l'état du store et du scheduler, pas les compteurs de quota. Pour lire les compteurs, passez par la page `/quota` ou l'endpoint de debug protégé.
+`/readyz` expose l'état du store et du scheduler, pas les compteurs de quota. Pour lire les compteurs, passez par la page `/quota` ou l'endpoint de debug protégé.
 
 ### Logs Quota
 ```bash

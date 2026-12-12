@@ -391,7 +391,54 @@ def test_aircon_off_runs_off_scene_when_configured() -> None:
     assert state["last_action"].startswith("scene(scene-off)")
 
 
-def test_healthz_returns_scheduler_state_and_tick() -> None:
+def test_healthz_returns_static_liveness_payload() -> None:
+    # Given: a healthy application with stores and scheduler available
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+
+    # When: the liveness endpoint is queried with GET and HEAD
+    with app.test_client() as client:
+        response = client.get("/healthz")
+        head_response = client.head("/healthz")
+
+    # Then: liveness is a minimal, non-cacheable response and HEAD has no body
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert b'"status": "ok"' in response.data
+    payload = response.get_json()
+    assert payload["status"] == "ok"
+    assert "timestamp_utc" in payload
+    assert "scheduler_running" not in payload
+    assert "postgres_connected" not in payload
+
+    assert head_response.status_code == 200
+    assert head_response.headers["Cache-Control"] == "no-store"
+    assert head_response.data == b""
+
+
+def test_healthz_does_not_touch_stores_or_scheduler() -> None:
+    # Given: failing stores and a stopped scheduler
+    app, _settings_store, _state_store, scheduler, _tracker = _build_app(
+        {"automation_enabled": True}
+    )
+    failing = FailingStore()
+    app.extensions["settings_store"] = failing
+    app.extensions["state_store"] = failing
+    scheduler.running = False
+
+    # When: the liveness endpoint is queried
+    with app.test_client() as client:
+        response = client.get("/healthz")
+
+    # Then: liveness remains healthy because it has no dependency
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.get_json()["status"] == "ok"
+
+
+def test_readyz_returns_scheduler_state_and_tick() -> None:
+    # Given: a healthy application with a scheduler tick
     settings = {"automation_enabled": True}
     last_tick = "2026-01-10T15:30:00+00:00"
     state = {"last_tick": last_tick}
@@ -401,10 +448,13 @@ def test_healthz_returns_scheduler_state_and_tick() -> None:
     )
     scheduler.running = True
 
+    # When: the readiness endpoint is queried
     with app.test_client() as client:
-        response = client.get("/healthz")
+        response = client.get("/readyz")
 
+    # Then: the detailed readiness payload is returned and not cached
     assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "ok"
     assert payload["scheduler_running"] is True
@@ -413,16 +463,16 @@ def test_healthz_returns_scheduler_state_and_tick() -> None:
     assert "timestamp_utc" in payload
 
 
-def test_healthz_serializes_scheduler_tick_as_valid_iso_z() -> None:
+def test_readyz_serializes_scheduler_tick_as_valid_iso_z() -> None:
     # Given: the scheduler exposes a timezone-aware UTC tick time
     app, _settings_store, _state_store, scheduler, _tracker = _build_app(
         {"automation_enabled": False}
     )
     scheduler.last_tick_time = dt.datetime(2026, 1, 10, 15, 30, tzinfo=dt.timezone.utc)
 
-    # When: /healthz is queried
+    # When: /readyz is queried
     with app.test_client() as client:
-        payload = client.get("/healthz").get_json()
+        payload = client.get("/readyz").get_json()
 
     # Then: the timestamp is a valid ISO-8601 Z string (no "+00:00Z")
     assert payload["last_scheduler_tick"] == "2026-01-10T15:30:00Z"
@@ -464,35 +514,40 @@ def test_history_api_mock_latest_timestamps_are_valid_iso() -> None:
         assert "+00:00Z" not in record["metadata"]["last_read_at"]
 
 
-def test_healthz_returns_503_when_store_unavailable() -> None:
+def test_readyz_returns_503_when_store_unavailable() -> None:
+    # Given: a store that raises StoreError
     settings = {"automation_enabled": False}
     app, _settings_store, _state_store, _scheduler, _tracker = _build_app(settings)
     failing = FailingStore()
     app.extensions["settings_store"] = failing
     app.extensions["state_store"] = failing
 
+    # When: the readiness endpoint is queried
     with app.test_client() as client:
-        response = client.get("/healthz")
+        response = client.get("/readyz")
 
+    # Then: readiness fails with a non-cacheable JSON error
     assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "error"
     assert payload["details"] == "store_unavailable"
 
 
-def test_healthz_returns_503_when_scheduler_stopped() -> None:
+def test_readyz_returns_503_when_scheduler_stopped() -> None:
     # Given: the scheduler is enabled but its service is not running
     app, _settings_store, _state_store, scheduler, _tracker = _build_app(
         {"automation_enabled": True}
     )
     scheduler.running = False
 
-    # When: /healthz is queried
+    # When: the readiness endpoint is queried
     with app.test_client() as client:
-        response = client.get("/healthz")
+        response = client.get("/readyz")
 
     # Then: the endpoint reports an unhealthy scheduler
     assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["status"] == "ok"
     assert payload["scheduler_running"] is False
