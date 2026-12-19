@@ -23,7 +23,7 @@ Ce document complète `AGENTS.md` (règle racine) avec les standards d'implémen
 ## 3. Backend & Base de Données
 - **Stores & Failover** : `PostgresStore` enveloppé par `ResilientStore`. Failover vers `JsonStore` autorisé uniquement hors production ou si `STORE_RUNTIME_FALLBACK=true`. Redis est définitivement retiré.
 - **Pool PostgreSQL** : Gestion explicite des transactions via `with self.pool.connection() as conn:` pour garantir la libération immédiate.
-- **Cascade Aircon** : `extract_aircon_scenes` normalise (`winter`, `summer`, `fan`, `off`). Cascade : scène (`_trigger_scene`) → fallback direct (`_send_aircon_setall` / `_send_aircon_off`). Idempotence OFF stricte avant planification d'off-repeat.
+- **Commandes Aircon** : Pilotage direct via `_send_aircon_setall` (ON/ventilation) et `_send_aircon_off` (OFF), sans `aircon_scenes`. Idempotence sur l'état supposé (`assumed_aircon_power`, `assumed_aircon_mode`, `assumed_aircon_parameter`), contournée par `force=True` lors d'`off_repeat`. Les primitives génériques `SwitchBotClient.get_scenes()` / `run_scene()` restent disponibles.
 - **Scheduler** : Polling adaptatif (`in_window`, `warmup`, `idle`, `pending_off_repeat`, `fixed`). Reschedule obligatoire après chaque mutation de settings.
 - **History & Quotas** : `HistoryService` actif si Postgres primaire (rétention `HISTORY_RETENTION_HOURS`, nettoyage horaire). `ApiQuotaTracker` surveille chaque appel SwitchBot.
 

@@ -13,9 +13,7 @@ from flask import has_request_context, request
 
 from .aircon import (
     AIRCON_MODE_BY_ACTION,
-    AIRCON_SCENE_LABELS,
     build_aircon_parameter,
-    extract_aircon_scenes,
     normalize_aircon_temperature,
     parse_aircon_parameter,
 )
@@ -190,7 +188,7 @@ class CachedStoreWrapper:
 class AutomationService:
     """Core automation service for SwitchBot device control.
 
-    Manages temperature monitoring, scene execution, and device automation
+    Manages temperature monitoring and direct device automation
     with timezone-aware scheduling.
 
     Attributes:
@@ -612,6 +610,7 @@ class AutomationService:
         *,
         trigger: str,
         reason: str,
+        force: bool = False,
     ) -> None:
         aircon_device_id = aircon_device_id.strip()
         if not aircon_device_id:
@@ -627,7 +626,8 @@ class AutomationService:
         assumed_mode = _safe_int(state.get("assumed_aircon_mode"), default=-1)
         normalized_mode = _safe_int(mode, default=-1)
         if (
-            state.get("assumed_aircon_power") == power_state
+            not force
+            and state.get("assumed_aircon_power") == power_state
             and assumed_mode == normalized_mode
             and assumed_parameter == parameter
         ):
@@ -778,7 +778,6 @@ class AutomationService:
         now: dt.datetime,
         *,
         trigger: str,
-        scenes: dict[str, str],
         aircon_device_id: str,
     ) -> None:
         schedule = self._load_due_off_repeat(now)
@@ -801,7 +800,6 @@ class AutomationService:
 
         success = self._perform_off_action(
             trigger=trigger,
-            scenes=scenes,
             aircon_device_id=aircon_device_id,
             state_reason=state_reason,
             force_direct=True,
@@ -842,8 +840,9 @@ class AutomationService:
         aircon_device_id: str,
         trigger: str,
         state_reason: str,
+        force: bool = False,
     ) -> bool:
-        """Send a direct setAll in fan mode when no scene is configured."""
+        """Send a direct setAll in fan mode."""
         mode = str(settings.get("mode", "winter")).strip().lower()
         profile = settings.get(mode, {})
         if not isinstance(profile, dict):
@@ -860,12 +859,13 @@ class AutomationService:
                 power_state="on",
                 trigger=trigger,
                 reason=state_reason,
+                force=force,
             )
             return True
         except SwitchBotApiError as exc:
             self._update_state(last_error=str(exc))
             self._error(
-                "SwitchBot API error during direct fan mode fallback",
+                "SwitchBot API error during direct fan mode",
                 trigger=trigger,
                 error=str(exc),
                 state_reason=state_reason,
@@ -877,7 +877,6 @@ class AutomationService:
         settings: dict[str, Any],
         *,
         trigger: str,
-        scenes: dict[str, str],
         aircon_device_id: str,
         state_reason: str,
         force_direct: bool,
@@ -892,24 +891,13 @@ class AutomationService:
             )
             return False
 
-        handled = self._trigger_aircon_action(
-            action_key="fan",
-            state_reason=state_reason,
-            assumed_power="on",
-            trigger=trigger,
-            scenes=scenes,
-            aircon_device_id=aircon_device_id,
-        )
-        if handled:
-            self._update_state(assumed_aircon_mode=4)
-            return True
-
         if aircon_device_id:
             return self._send_direct_fan_mode(
                 settings,
                 aircon_device_id=aircon_device_id,
                 trigger=trigger,
                 state_reason=state_reason,
+                force=force_direct,
             )
         return None
 
@@ -917,7 +905,6 @@ class AutomationService:
         self,
         *,
         trigger: str,
-        scenes: dict[str, str],
         aircon_device_id: str,
         state_reason: str,
         force_direct: bool = False,
@@ -929,7 +916,6 @@ class AutomationService:
             fan_result = self._try_fan_mode_action(
                 settings,
                 trigger=trigger,
-                scenes=scenes,
                 aircon_device_id=aircon_device_id,
                 state_reason=state_reason,
                 force_direct=force_direct,
@@ -947,20 +933,6 @@ class AutomationService:
                 )
                 return False
 
-        handled = self._trigger_aircon_action(
-            action_key="off",
-            state_reason=state_reason,
-            assumed_power="off",
-            trigger=trigger,
-            scenes=scenes,
-            aircon_device_id=aircon_device_id,
-        )
-        if handled:
-            return True
-
-        if not aircon_device_id:
-            return False
-
         try:
             return self._send_aircon_off(
                 aircon_device_id,
@@ -977,65 +949,6 @@ class AutomationService:
                 state_reason=state_reason,
             )
             return False
-
-    def _trigger_scene(
-        self,
-        action_key: str,
-        scene_id: str,
-        state_reason: str,
-        assumed_power: str,
-        trigger: str,
-        aircon_device_id: str,
-    ) -> bool:
-        friendly_scene = AIRCON_SCENE_LABELS.get(action_key, action_key)
-        if not scene_id:
-            if aircon_device_id:
-                self._debug(f"No scene override configured for {friendly_scene}, will use direct API commands", trigger=trigger, action_key=action_key)
-                return False
-
-            self._update_state(last_error=f"Missing scene for {friendly_scene} in API Direct mode")
-            self._warning("Skipping automation: no scene configured in API Direct mode", trigger=trigger, action_key=action_key)
-            return False
-
-        self._debug("Using SwitchBot scene", trigger=trigger, action_key=action_key, scene_id=scene_id, state_reason=state_reason)
-        try:
-            self._client.run_scene(scene_id)
-            self._log_quota_snapshot(context=f"scene_{action_key}")
-            self._update_state(
-                assumed_aircon_power=assumed_power,
-                assumed_aircon_mode=AIRCON_MODE_BY_ACTION.get(action_key),
-                assumed_aircon_parameter=None,
-                last_action=f"scene({scene_id}) ({state_reason})",
-                last_action_at=_utc_now_iso(),
-                last_error=None,
-            )
-            return True
-        except SwitchBotApiError as exc:
-            self._error("Scene execution failed", trigger=trigger, action_key=action_key, scene_id=scene_id, error=str(exc))
-            if aircon_device_id:
-                self._warning("Falling back to direct command within direct mode", trigger=trigger, action_key=action_key)
-            else:
-                self._update_state(last_error=str(exc))
-            return False
-
-    def _trigger_aircon_action(
-        self,
-        *,
-        action_key: str,
-        state_reason: str,
-        assumed_power: str,
-        trigger: str,
-        scenes: dict[str, str],
-        aircon_device_id: str = "",
-    ) -> bool:
-        return self._trigger_scene(
-            action_key,
-            scenes.get(action_key, "").strip(),
-            state_reason,
-            assumed_power,
-            trigger,
-            aircon_device_id.strip(),
-        )
 
     def _acquire_lock(self) -> bool:
         """
@@ -1161,44 +1074,40 @@ class AutomationService:
         return sum(self._tick_durations) / len(self._tick_durations)
 
     def _handle_winter_mode(
-        self, current_temp: float, min_temp: float, max_temp: float, hysteresis: float, trigger: str, scenes: dict[str, str], aircon_id: str, target_temp: int, ac_mode: int, fan_speed: int, now: dt.datetime
+        self, current_temp: float, min_temp: float, max_temp: float, hysteresis: float, trigger: str, aircon_id: str, target_temp: int, ac_mode: int, fan_speed: int, now: dt.datetime
     ) -> str:
         if current_temp <= (min_temp - hysteresis):
             self._debug("Winter mode: below min threshold", trigger=trigger, threshold=min_temp - hysteresis)
             if aircon_id:
                 self.poll_aircon_status(aircon_id, force=True)
             self._clear_off_repeat_task()
-            executed = self._trigger_aircon_action(action_key="winter", state_reason="automation_winter_on", assumed_power="on", trigger=trigger, scenes=scenes, aircon_device_id=aircon_id)
-            if not executed and aircon_id:
-                self._send_aircon_setall(aircon_id, temperature=target_temp, mode=ac_mode, fan_speed=fan_speed, power_state="on", trigger=trigger, reason="automation_winter_on")
+            self._send_aircon_setall(aircon_id, temperature=target_temp, mode=ac_mode, fan_speed=fan_speed, power_state="on", trigger=trigger, reason="automation_winter_on")
             return "winter_on"
         elif current_temp >= (max_temp + hysteresis):
             self._debug("Winter mode: above max threshold", trigger=trigger, threshold=max_temp + hysteresis)
             if aircon_id:
                 self.poll_aircon_status(aircon_id, force=True)
-            return self._handle_off_action("automation_winter_off", trigger, scenes, aircon_id, now)
+            return self._handle_off_action("automation_winter_off", trigger, aircon_id, now)
         return "no_action"
 
     def _handle_summer_mode(
-        self, current_temp: float, min_temp: float, max_temp: float, hysteresis: float, trigger: str, scenes: dict[str, str], aircon_id: str, target_temp: int, ac_mode: int, fan_speed: int, now: dt.datetime
+        self, current_temp: float, min_temp: float, max_temp: float, hysteresis: float, trigger: str, aircon_id: str, target_temp: int, ac_mode: int, fan_speed: int, now: dt.datetime
     ) -> str:
         if current_temp >= (max_temp + hysteresis):
             self._debug("Summer mode: above max threshold", trigger=trigger, threshold=max_temp + hysteresis)
             if aircon_id:
                 self.poll_aircon_status(aircon_id, force=True)
             self._clear_off_repeat_task()
-            executed = self._trigger_aircon_action(action_key="summer", state_reason="automation_summer_on", assumed_power="on", trigger=trigger, scenes=scenes, aircon_device_id=aircon_id)
-            if not executed and aircon_id:
-                self._send_aircon_setall(aircon_id, temperature=target_temp, mode=ac_mode, fan_speed=fan_speed, power_state="on", trigger=trigger, reason="automation_summer_on")
+            self._send_aircon_setall(aircon_id, temperature=target_temp, mode=ac_mode, fan_speed=fan_speed, power_state="on", trigger=trigger, reason="automation_summer_on")
             return "summer_on"
         elif current_temp <= (min_temp - hysteresis):
             self._debug("Summer mode: below min threshold", trigger=trigger, threshold=min_temp - hysteresis)
             if aircon_id:
                 self.poll_aircon_status(aircon_id, force=True)
-            return self._handle_off_action("automation_summer_off", trigger, scenes, aircon_id, now)
+            return self._handle_off_action("automation_summer_off", trigger, aircon_id, now)
         return "no_action"
 
-    def _handle_off_action(self, state_reason: str, trigger: str, scenes: dict[str, str], aircon_id: str, now: dt.datetime) -> str:
+    def _handle_off_action(self, state_reason: str, trigger: str, aircon_id: str, now: dt.datetime) -> str:
         state = self._state_store.read()
         if state.get("assumed_aircon_power") == "off":
             self._debug(f"Skipping {state_reason}: already assumed off", trigger=trigger)
@@ -1206,7 +1115,7 @@ class AutomationService:
         if self._has_pending_off_repeat():
             self._debug(f"Skipping {state_reason}: off repeat already pending", trigger=trigger)
             return "off_repeat_pending"
-        turned_off = self._perform_off_action(trigger=trigger, scenes=scenes, aircon_device_id=aircon_id, state_reason=state_reason, inside_window=True)
+        turned_off = self._perform_off_action(trigger=trigger, aircon_device_id=aircon_id, state_reason=state_reason, inside_window=True)
         if turned_off:
             self._schedule_off_repeat_task(now, state_reason=state_reason)
             return state_reason.replace("automation_", "")
@@ -1281,7 +1190,6 @@ class AutomationService:
         settings: dict[str, Any],
         *,
         trigger: str,
-        scenes: dict[str, str],
         aircon_id: str,
     ) -> str | None:
         """Start fan mode when the neutral zone would otherwise do nothing."""
@@ -1296,7 +1204,6 @@ class AutomationService:
             self.poll_aircon_status(aircon_id, force=True)
         self._perform_off_action(
             trigger=trigger,
-            scenes=scenes,
             aircon_device_id=aircon_id,
             state_reason="automation_fan_neutral_zone",
             inside_window=True,
@@ -1309,7 +1216,6 @@ class AutomationService:
         settings: dict[str, Any],
         trigger: str,
         now: dt.datetime,
-        scenes: dict[str, str],
         aircon_id: str,
     ) -> str:
         values, profile_error = self._resolve_temperature_profile(
@@ -1330,7 +1236,6 @@ class AutomationService:
                     values["max_temp"],
                     values["hysteresis"],
                     trigger,
-                    scenes,
                     aircon_id,
                     values["target_temp"],
                     values["ac_mode"],
@@ -1344,7 +1249,6 @@ class AutomationService:
                     values["max_temp"],
                     values["hysteresis"],
                     trigger,
-                    scenes,
                     aircon_id,
                     values["target_temp"],
                     values["ac_mode"],
@@ -1364,7 +1268,6 @@ class AutomationService:
                 neutral = self._handle_fan_neutral_zone(
                     settings,
                     trigger=trigger,
-                    scenes=scenes,
                     aircon_id=aircon_id,
                 )
                 if neutral:
@@ -1393,7 +1296,6 @@ class AutomationService:
         now: dt.datetime,
         timezone_name: str,
         trigger: str,
-        scenes: dict[str, str],
         aircon_id: str,
     ) -> None:
         """Handle a tick that falls outside the configured time windows."""
@@ -1419,7 +1321,6 @@ class AutomationService:
                     self.poll_aircon_status(aircon_id, force=True)
                 handled = self._perform_off_action(
                     trigger=trigger,
-                    scenes=scenes,
                     aircon_device_id=aircon_id,
                     state_reason="automation_off_outside_window",
                     inside_window=False,
@@ -1474,7 +1375,6 @@ class AutomationService:
         poll_interval = _safe_int(settings.get("poll_interval_seconds"), default=0)
         automation_enabled = bool(settings.get("automation_enabled", False))
 
-        scenes = extract_aircon_scenes(settings)
         aircon_id = str(settings.get("aircon_device_id", "")).strip()
 
         self._debug(
@@ -1489,7 +1389,6 @@ class AutomationService:
         self._process_off_repeat_task(
             now,
             trigger=trigger,
-            scenes=scenes,
             aircon_device_id=aircon_id,
         )
 
@@ -1519,7 +1418,6 @@ class AutomationService:
                 now=now,
                 timezone_name=timezone_name,
                 trigger=trigger,
-                scenes=scenes,
                 aircon_id=aircon_id,
             )
             return
@@ -1535,7 +1433,7 @@ class AutomationService:
             return
 
         outcome = self._evaluate_temperature(
-            current_temp, settings, trigger, now, scenes, aircon_id
+            current_temp, settings, trigger, now, aircon_id
         )
         self._log_tick_completion(trigger, outcome=outcome)
         self._record_history_snapshot(timezone_name, trigger=trigger)

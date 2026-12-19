@@ -544,9 +544,6 @@ class _DummySwitchBotClient:
     def send_command(self, *args, **kwargs) -> None:
         return None
 
-    def run_scene(self, *args, **kwargs) -> None:
-        return None
-
 
 def _build_minimal_action_app(automation_service) -> object:
     from flask import Flask
@@ -559,9 +556,7 @@ def _build_minimal_action_app(automation_service) -> object:
     app.config["WTF_CSRF_ENABLED"] = False
     app.config["RATELIMIT_ENABLED"] = False
     limiter.init_app(app)
-    app.extensions["settings_store"] = _MemoryStore(
-        {"aircon_device_id": "aircon-1", "aircon_scenes": {}}
-    )
+    app.extensions["settings_store"] = _MemoryStore({"aircon_device_id": "aircon-1"})
     app.extensions["state_store"] = _MemoryStore({})
     app.extensions["automation_service"] = automation_service
     app.extensions["switchbot_client"] = _DummySwitchBotClient()
@@ -575,7 +570,7 @@ def test_manual_action_catches_lock_lost_and_clears_token() -> None:
 
     with app.test_client() as client:
         # Given/When: the lock is stolen before the state write
-        response = client.post("/actions/aircon_off")
+        response = client.post("/actions/quick_off")
 
     # Then: the route returns a redirect instead of a 500, releases the lock
     assert response.status_code == 302

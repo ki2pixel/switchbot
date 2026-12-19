@@ -1,6 +1,6 @@
 # Moteur d'Automatisation SwitchBot
 
-**TL;DR**: Le moteur d'automatisation implémente une cascade à deux niveaux (Scènes favorites → Commandes Directes API) avec idempotence des actions OFF et répétitions paramétrables pour garantir la fiabilité du contrôle climatique.
+**TL;DR**: Le moteur d'automatisation pilote la climatisation via des commandes directes SwitchBot (`setAll` / `turnOff`) avec idempotence, répétitions paramétrables (`off_repeat`, y compris en mode ventilation via `force=True`) et fenêtres horaires timezone-aware.
 
 ## Le Problème : Pourquoi cette Architecture ?
 
@@ -13,43 +13,38 @@ Vous construisez un système de contrôle climatique intelligent. Vous voulez qu
 
 Ces problèmes vous font perdre le contrôle de votre système et génèrent des requêtes API inutiles.
 
-## La Solution : Architecture en Cascade avec Idempotence
+## La Solution : Commandes Directes avec Idempotence
 
-### La Cascade Scènes → Commandes Directes
+### Exécution Directe `setAll` / `turnOff`
 
-Le système utilise une approche à deux niveaux avec fallback automatique :
+Le moteur envoie directement les commandes IR SwitchBot vers `aircon_device_id` (les scènes de climatisation configurables ont été retirées au profit de `setAll`, plus fiable) :
 
 ```python
 # switchbot_dashboard/automation.py
-def _trigger_aircon_action(
-    self,
-    *,
-    action_key: str,
-    state_reason: str,
-    assumed_power: str,
-    trigger: str,
-    scenes: dict[str, str],
-    aircon_device_id: str = "",
-) -> bool:
-    """Exécute la scène configurée, ou signale qu'il faut passer en direct."""
-    return self._trigger_scene(
-        action_key,
-        scenes.get(action_key, "").strip(),
-        state_reason,
-        assumed_power,
-        trigger,
-        aircon_device_id.strip(),
-    )
-
 # Dans _handle_winter_mode / _handle_summer_mode :
-executed = self._trigger_aircon_action(...)
-if not executed:
-    self._send_aircon_setall(...)  # fallback commande directe
+self._send_aircon_setall(
+    aircon_id,
+    temperature=target_temp,
+    mode=ac_mode,
+    fan_speed=fan_speed,
+    power_state="on",
+    trigger=trigger,
+    reason="automation_winter_on",
+)
+
+# Dans _perform_off_action :
+return self._send_aircon_off(
+    aircon_device_id,
+    trigger=trigger,
+    reason=state_reason,
+    force=force_direct,
+)
 ```
 
 Cette approche résout plusieurs problèmes :
-- **Fiabilité** : Si la commande directe échoue, la scène favorite (exécutée côté cloud SwitchBot) peut être tentée d'abord, ou inversement.
-- **Économie de quota** : Le déclenchement de scènes reste optimisé et les gardes d'idempotence évitent les appels superflus.
+- **Fiabilité** : Un seul chemin d'exécution déterministe (`setAll` pour ON/ventilation, `turnOff` pour OFF), sans dépendance aux scènes cloud.
+- **Économie de quota** : Les gardes d'idempotence (`assumed_aircon_power`, `assumed_aircon_mode`, `assumed_aircon_parameter`) évitent les appels superflus.
+- **Répétitions garanties** : Le paramètre `force=True` sur `_send_aircon_setall` et `_send_aircon_off` contourne l'idempotence lors des répétitions `off_repeat` (y compris en mode ventilation).
 
 ### Idempotence des Actions OFF
 
@@ -93,12 +88,6 @@ Le fuseau horaire n'est pas lu depuis `.env` : il vit dans `settings.json` sous 
 
 ```json
 {
-  "aircon_scenes": {
-    "winter": "SCENE_WINTER_UUID",
-    "summer": "SCENE_SUMMER_UUID", 
-    "fan": "SCENE_FAN_UUID",
-    "off": "SCENE_OFF_UUID"
-  },
   "aircon_device_id": "02-202008110034-13",
   "off_repeat_count": 3,
   "off_repeat_interval_seconds": 10,
@@ -157,7 +146,7 @@ Chaque tick d'automatisation commence par drainer la file d'attente des répéti
 
 ```python
 # switchbot_dashboard/automation.py
-def _process_off_repeat_task(self, now: dt.datetime, *, trigger: str, scenes, aircon_device_id) -> None:
+def _process_off_repeat_task(self, now: dt.datetime, *, trigger: str, aircon_device_id: str) -> None:
     """Exécute les répétitions OFF planifiées si l'heure est venue."""
     state = self._state_store.read()
     task = state.get("pending_off_repeat")
@@ -183,7 +172,6 @@ def _process_off_repeat_task(self, now: dt.datetime, *, trigger: str, scenes, ai
     # Exécution de l'action OFF
     success = self._perform_off_action(
         trigger=trigger,
-        scenes=scenes,
         aircon_device_id=aircon_device_id,
         state_reason=task.get("state_reason", "automation_off_repeat"),
         force_direct=True,
@@ -259,20 +247,19 @@ if temperature > max_temp and state.get("assumed_aircon_power") != "off" and not
     schedule_off_repeat_task(now, reason="automation_winter_off")
 ```
 
-### ❌ Cascade Sans Protection
+### ❌ Envoyer `setAll` / `turnOff` sans Idempotence
 ```python
-# Risqué : single point of failure
+# Risqué : rafale de commandes IR identiques à chaque tick
 def execute_action(action):
-    return send_direct_command(action)  # Échec = pas d'action
+    return send_direct_command(action)
 ```
 
-### ✅ Cascade avec Fallback
+### ✅ Garde d'Idempotence + `force=True` sur `off_repeat`
 ```python
-# Fiable : fallback automatique vers commande directe
-def execute_action(action):
-    if not try_scene(action):
-        return send_direct_command(action)
-    return True
+# Fiable : évite les doublons tout en autorisant les répétitions planifiées
+if not force and already_assumed(desired_state):
+    return
+send_direct_command(desired_state)
 ```
 
 ## Patterns de Logging pour le Débogage
@@ -289,9 +276,8 @@ Le système utilise des logs structurés avec préfixes `[automation]` :
 # Décision température
 [automation] Temperature evaluation | current_temp=17.5, min_temp=18.0, target=21.0
 
-# Action avec cascade
-[automation] Using SwitchBot scene | action=winter, scene_id=SCENE_WINTER_UUID
-[automation] Using direct command | action=winter, command=setAll
+# Commande directe
+[automation] Requesting aircon setAll | trigger=scheduler, reason=automation_winter_on, parameter=21,5,3,on
 
 # Protection idempotence
 [automation] Skipping winter_off: already assumed off
@@ -310,7 +296,6 @@ Le système utilise des logs structurés avec préfixes `[automation]` :
 |-----------|-----------|-------------|------------|-------------------|
 | **OFF unique** | Moyenne | Minimal | Faible | Testing, fallback ultime |
 | **OFF repeat file** | Élevée | Modéré | Moyenne | Production, arrêt garanti |
-| **Cascade Scènes** | Très élevée | Faible | Moyenne | Production, résilience maximale |
 
 ## La Règle d'Or : État Centralisé, File d'Attente Décentralisée
 

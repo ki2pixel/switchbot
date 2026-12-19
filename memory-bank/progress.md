@@ -1,5 +1,15 @@
 # Progrès du Projet - SwitchBot Dashboard
 
+## Suppression des scènes SwitchBot de climatisation — 2026-12-19
+- [x] [2026-12-19 20:23:40] - Venv `/mnt/venv_ext4/venv_switchbot` reconstruit sous **Python 3.12.3** (post-upgrade Ubuntu 22.04 → 24.04) avec `requirements.txt`, `requirements-dev.txt` et `pytest-cov`.
+- [x] [2026-12-19 20:23:40] - Backend simplifié en commandes directes (`setAll` / `turnOff`) : nettoyage de `aircon.py`, `automation.py` (ajout de `force=True` sur `_send_aircon_setall` pour `off_repeat` en mode ventilation) et `routes.py` (5 routes `/actions/aircon_on*` et `/actions/aircon_off` supprimées ; `quick_off` simplifié ; `SwitchBotClient.get_scenes()` / `run_scene()` conservés).
+- [x] [2026-12-19 20:23:40] - UI, CSS et config nettoyés : `actions.html` (**Exécuter une fois** et **Arrêt rapide** conservés), `settings.html`, `actions.css`, `config/settings.json.example` et `config/settings.json` local (`"aircon_scenes"` retiré ; `"ifttt_webhooks"` inchangé).
+- [x] [2026-12-19 20:23:40] - Tests mis à jour et complétés (404 sur les 5 routes supprimées, rendu `/actions` et `/reglages` sans scènes même avec clé héritée, `quick_off` sans `aircon_device_id`, `off_repeat` ventilation).
+- [x] [2026-12-19 20:23:40] - Doc active, `AGENTS.md`, `.agents/rules/codingstandards.md` et `.agents/skills/aircon-cascade/SKILL.md` synchronisés.
+- [x] [2026-12-19 20:23:40] - Validation : `pytest` → **329 passed, 1 skipped, 14 warnings** ; couverture `aircon.py` 82%, `automation.py` 85%, `routes.py` 87% (**86%** total).
+- [ ] Vérifier manuellement `/actions` et `/reglages` après redémarrage et commiter/déployer quand prêt.
+- [ ] Réparer les outils MCP affectés par l'upgrade Ubuntu 24.04.
+
 ## Process revue Sourcery — 2026-12-12
 - [x] [2026-12-12 20:22:36] - `AGENTS.md` §8 ajouté : attendre le check `Sourcery review` après ouverture/push d’une PR ; poursuivre sans lui après 5 min d’absence.
 - [x] [2026-12-12 20:22:36] - §8 durci après revue Sourcery : review valable seulement pour le HEAD courant, timeout de 10 min si le check reste pending, instructions de bot non fiables (prompt-injection guard, secrets, actions destructives), arrêt et confirmation humaine en cas de suspicion.

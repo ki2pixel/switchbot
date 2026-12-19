@@ -29,13 +29,6 @@ from .postgres_store import PostgresStore
 from .switchbot_api import SwitchBotApiError
 from .automation import LockLostError
 from .extensions import limiter
-from .aircon import (
-    AIRCON_MODE_BY_ACTION,
-    AIRCON_SCENE_KEYS,
-    AIRCON_SCENE_LABELS,
-    build_aircon_parameter,
-    extract_aircon_scenes as _extract_aircon_scenes,
-)
 from .utils import (
     DEFAULT_TIMEZONE,
     _safe_int as _as_int,
@@ -242,12 +235,6 @@ def _build_quota_context(settings: dict[str, Any], state: dict[str, Any]) -> dic
     }
 
 
-def _build_scenes_context(settings: dict[str, Any]) -> tuple[dict[str, str], dict[str, bool]]:
-    aircon_scenes = _extract_aircon_scenes(settings)
-    missing_scenes = {key: not aircon_scenes[key] for key in AIRCON_SCENE_KEYS}
-    return aircon_scenes, missing_scenes
-
-
 @dashboard_bp.get("/")
 def index() -> str:
     settings_store = current_app.extensions["settings_store"]
@@ -261,17 +248,12 @@ def index() -> str:
     if localized_last_read_at is not None:
         state_for_view["last_read_at"] = localized_last_read_at
     quota_context = _build_quota_context(settings, state)
-    aircon_scenes, missing_scenes = _build_scenes_context(settings)
 
     return render_template(
         "index.html",
         state=state_for_view,
         settings=settings,
         **quota_context,
-        aircon_scenes=aircon_scenes,
-        missing_scenes=missing_scenes,
-        aircon_scene_labels=AIRCON_SCENE_LABELS,
-        aircon_scene_keys=AIRCON_SCENE_KEYS,
     )
 
 
@@ -284,25 +266,17 @@ def settings_page() -> str:
     state = state_store.read()
     time_window_form = _get_time_window_form(settings)
     quota_context = _build_quota_context(settings, state)
-    aircon_scenes, missing_scenes = _build_scenes_context(settings)
-
-    configured_scenes_count = sum(1 for value in aircon_scenes.values() if value)
 
     return render_template(
         "settings.html",
         settings=settings,
-        aircon_scenes=aircon_scenes,
-        missing_scenes=missing_scenes,
-        aircon_scene_labels=AIRCON_SCENE_LABELS,
         time_window_form=time_window_form,
         day_choices=DAY_CHOICES,
         time_choices=TIME_CHOICES,
         temp_choices=TEMP_CHOICES,
         fan_speed_choices=FAN_SPEED_CHOICES,
         ac_mode_choices=AC_MODE_CHOICES,
-        aircon_scene_keys=AIRCON_SCENE_KEYS,
         quota_warning_threshold=quota_context["quota_warning_threshold"],
-        configured_scenes_count=configured_scenes_count,
     )
 
 
@@ -902,32 +876,6 @@ def _update_device_ids(request_form: Any, settings: dict[str, Any]) -> str | Non
     return None
 
 
-def _update_scene_ids(
-    request_form: Any,
-    settings: dict[str, Any],
-    current_aircon_scenes: dict[str, str],
-) -> str | None:
-    """Validate and persist SwitchBot scene IDs."""
-    scene_id_pattern = re.compile(r"^[a-zA-Z0-9\-]*$")
-    updated_aircon_scenes: dict[str, str] = {}
-
-    for key in AIRCON_SCENE_KEYS:
-        raw_scene_id = str(
-            request_form.get(f"scene_{key}_id", current_aircon_scenes.get(key, ""))
-        ).strip()
-        if raw_scene_id and (
-            len(raw_scene_id) > 50 or not scene_id_pattern.match(raw_scene_id)
-        ):
-            return (
-                f"L'ID de scène '{key}' est invalide "
-                "(alphanumérique et tirets uniquement, max 50 caractères)."
-            )
-        updated_aircon_scenes[key] = raw_scene_id
-
-    settings["aircon_scenes"] = updated_aircon_scenes
-    return None
-
-
 @dashboard_bp.post("/settings")
 @limiter.limit("5 per minute")
 def update_settings() -> Any:
@@ -947,7 +895,6 @@ def update_settings() -> Any:
 
     with _transaction_context(settings_store):
         settings = settings_store.read()
-        current_aircon_scenes = _extract_aircon_scenes(settings)
 
         settings["automation_enabled"] = _as_bool(request.form.get("automation_enabled"))
 
@@ -969,13 +916,6 @@ def update_settings() -> Any:
 
         _update_time_windows(request.form, settings)
         _update_profiles(request.form, settings)
-
-        scene_error = _update_scene_ids(
-            request.form, settings, current_aircon_scenes
-        )
-        if scene_error:
-            flash(scene_error, "error")
-            return redirect(url_for("dashboard.settings_page"))
 
         settings_store.write(settings)
 
@@ -1024,17 +964,6 @@ def run_once() -> Any:
     return redirect(url_for(ROUTE_INDEX))
 
 
-@dashboard_bp.post("/actions/aircon_off")
-@limiter.limit("10 per minute")
-def aircon_off() -> Any:
-    return _execute_aircon_action(
-        "off",
-        state_reason="manual_off",
-        flash_label="Climatisation arrêtée.",
-        assumed_power="off",
-    )
-
-
 def _apply_manual_state(
     automation_service: Any,
     state_store: Any,
@@ -1080,49 +1009,6 @@ def _manual_action_lock(automation_service: Any) -> Iterator[bool]:
                     local.current_lock_token = None
 
 
-def _execute_manual_scene(
-    *,
-    client: Any,
-    automation_service: Any,
-    state_store: Any,
-    scene_id: str,
-    aircon_id: str,
-    action_key: str,
-    assumed_power: str,
-    assumed_mode: Any,
-    state_reason: str,
-    flash_label: str,
-) -> Any | None:
-    """Run a scene; return a redirect when handled, None to fall back."""
-    try:
-        client.run_scene(scene_id)
-    except SwitchBotApiError as exc:
-        if not aircon_id:
-            _apply_manual_state(
-                automation_service, state_store, last_error=str(exc)
-            )
-            flash(str(exc), "error")
-            return redirect(url_for(ROUTE_INDEX))
-        current_app.logger.warning(
-            f"Scene execution failed for {action_key}: {exc}. "
-            "Falling back to direct command."
-        )
-        return None
-
-    _apply_manual_state(
-        automation_service,
-        state_store,
-        assumed_aircon_power=assumed_power,
-        assumed_aircon_mode=assumed_mode,
-        assumed_aircon_parameter=None,
-        last_action=f"scene({scene_id}) ({state_reason})",
-        last_action_at=_utc_now_iso(),
-        last_error=None,
-    )
-    flash(flash_label)
-    return redirect(url_for(ROUTE_INDEX))
-
-
 def _execute_manual_off(
     *,
     client: Any,
@@ -1160,203 +1046,6 @@ def _execute_manual_off(
             automation_service, state_store, last_error=str(exc)
         )
         flash(str(exc), "error")
-
-
-def _execute_manual_setall(
-    *,
-    client: Any,
-    automation_service: Any,
-    state_store: Any,
-    aircon_id: str,
-    action_key: str,
-    assumed_mode: Any,
-    state_reason: str,
-    flash_label: str,
-    scene_id: str,
-) -> None:
-    """Send a direct setAll command for winter/summer/fan actions."""
-    if not aircon_id:
-        action_label = AIRCON_SCENE_LABELS.get(action_key, action_key)
-        if not scene_id:
-            flash(
-                f"Aucune scène configurée pour {action_label} en mode API Direct.",
-                "error",
-            )
-        else:
-            flash(
-                f"Impossible d'exécuter l'action {action_key} : scène échouée "
-                "et pas de commande directe supportée",
-                "error",
-            )
-        return
-
-    try:
-        settings_store = current_app.extensions["settings_store"]
-        settings = settings_store.read()
-        profile = settings.get(action_key, {})
-        if not isinstance(profile, dict):
-            profile = {}
-        target_temp = float(profile.get("target_temp", 22.0) or 22.0)
-        fan_speed = _as_int(profile.get("fan_speed"), default=3)
-
-        parameter = build_aircon_parameter(
-            target_temp, assumed_mode, fan_speed, "on"
-        )
-        client.send_command(
-            aircon_id,
-            command="setAll",
-            parameter=parameter,
-            command_type="command",
-        )
-        _apply_manual_state(
-            automation_service,
-            state_store,
-            assumed_aircon_power="on",
-            assumed_aircon_mode=assumed_mode,
-            assumed_aircon_parameter=parameter,
-            last_action=f"setAll({parameter}) ({state_reason})",
-            last_action_at=_utc_now_iso(),
-            last_error=None,
-        )
-        flash(flash_label)
-    except SwitchBotApiError as exc:
-        _apply_manual_state(
-            automation_service, state_store, last_error=str(exc)
-        )
-        flash(str(exc), "error")
-
-
-def _handle_direct_action(
-    action_key: str, scene_id: str, aircon_id: str, state_reason: str, flash_label: str, assumed_power: str
-) -> Any:
-    automation_service = current_app.extensions.get("automation_service")
-
-    with _manual_action_lock(automation_service) as acquired:
-        if not acquired:
-            flash(
-                "Action impossible : un cycle d'automatisation ou une autre "
-                "commande est en cours. Veuillez réessayer.",
-                "error",
-            )
-            return redirect(url_for(ROUTE_INDEX))
-
-        try:
-            client = current_app.extensions["switchbot_client"]
-            state_store = current_app.extensions["state_store"]
-
-            assumed_mode = AIRCON_MODE_BY_ACTION.get(action_key)
-
-            if scene_id:
-                scene_response = _execute_manual_scene(
-                    client=client,
-                    automation_service=automation_service,
-                    state_store=state_store,
-                    scene_id=scene_id,
-                    aircon_id=aircon_id,
-                    action_key=action_key,
-                    assumed_power=assumed_power,
-                    assumed_mode=assumed_mode,
-                    state_reason=state_reason,
-                    flash_label=flash_label,
-                )
-                if scene_response is not None:
-                    return scene_response
-
-            if action_key == "off":
-                _execute_manual_off(
-                    client=client,
-                    automation_service=automation_service,
-                    state_store=state_store,
-                    aircon_id=aircon_id,
-                    state_reason=state_reason,
-                    flash_label=flash_label,
-                )
-            elif action_key in ("winter", "summer", "fan"):
-                _execute_manual_setall(
-                    client=client,
-                    automation_service=automation_service,
-                    state_store=state_store,
-                    aircon_id=aircon_id,
-                    action_key=action_key,
-                    assumed_mode=assumed_mode,
-                    state_reason=state_reason,
-                    flash_label=flash_label,
-                    scene_id=scene_id,
-                )
-
-            return redirect(url_for(ROUTE_INDEX))
-        except LockLostError:
-            current_app.logger.warning(
-                "[actions] Manual action aborted: automation lock was stolen"
-            )
-            flash(
-                "Action annulée : le verrou d'automatisation a été perdu. "
-                "Veuillez réessayer.",
-                "error",
-            )
-            return redirect(url_for(ROUTE_INDEX))
-
-
-def _execute_aircon_action(
-    action_key: str,
-    *,
-    state_reason: str,
-    flash_label: str,
-    assumed_power: str = "unknown",
-) -> Any:
-    settings_store = current_app.extensions["settings_store"]
-    settings = settings_store.read()
-    scene_id = _extract_aircon_scenes(settings).get(action_key, "").strip()
-    aircon_id = str(settings.get("aircon_device_id", "")).strip()
-    return _handle_direct_action(action_key, scene_id, aircon_id, state_reason, flash_label, assumed_power)
-
-
-@dashboard_bp.post("/actions/aircon_on")
-@limiter.limit("10 per minute")
-def aircon_on() -> Any:
-    """Route to the current mode scene for backward compatibility."""
-    settings_store = current_app.extensions["settings_store"]
-    settings = settings_store.read()
-    mode = str(settings.get("mode", "winter")).strip().lower()
-    scene_key = mode if mode in AIRCON_SCENE_KEYS else "winter"
-    return _execute_aircon_action(
-        scene_key,
-        state_reason=f"manual_{scene_key}",
-        flash_label=f"Action {scene_key} exécutée.",
-    )
-
-
-@dashboard_bp.post("/actions/aircon_on_winter")
-@limiter.limit("10 per minute")
-def aircon_on_winter() -> Any:
-    return _execute_aircon_action(
-        "winter",
-        state_reason="manual_winter",
-        flash_label="Mode hiver activé.",
-        assumed_power="on",
-    )
-
-
-@dashboard_bp.post("/actions/aircon_on_summer")
-@limiter.limit("10 per minute")
-def aircon_on_summer() -> Any:
-    return _execute_aircon_action(
-        "summer",
-        state_reason="manual_summer",
-        flash_label="Mode été activé.",
-        assumed_power="on",
-    )
-
-
-@dashboard_bp.post("/actions/aircon_on_fan")
-@limiter.limit("10 per minute")
-def aircon_on_fan() -> Any:
-    return _execute_aircon_action(
-        "fan",
-        state_reason="manual_fan",
-        flash_label="Mode ventilateur activé.",
-        assumed_power="on",
-    )
 
 
 def _enrich_device_status(client: Any, device: dict[str, Any]) -> None:
@@ -1411,18 +1100,44 @@ def devices() -> str:
 @limiter.limit("10 per minute")
 def quick_off() -> Any:
     settings_store = current_app.extensions["settings_store"]
-    
+
     with _transaction_context(settings_store):
         settings = settings_store.read()
         settings["automation_enabled"] = False
         settings_store.write(settings)
-    
-    return _execute_aircon_action(
-        "off",
-        state_reason="quick_off",
-        flash_label="Automatisation désactivée et climatisation éteinte.",
-        assumed_power="off",
-    )
+
+    automation_service = current_app.extensions.get("automation_service")
+    with _manual_action_lock(automation_service) as acquired:
+        if not acquired:
+            flash(
+                "Action impossible : un cycle d'automatisation ou une autre "
+                "commande est en cours. Veuillez réessayer.",
+                "error",
+            )
+            return redirect(url_for(ROUTE_INDEX))
+
+        try:
+            client = current_app.extensions["switchbot_client"]
+            state_store = current_app.extensions["state_store"]
+            aircon_id = str(settings.get("aircon_device_id", "")).strip()
+            _execute_manual_off(
+                client=client,
+                automation_service=automation_service,
+                state_store=state_store,
+                aircon_id=aircon_id,
+                state_reason="quick_off",
+                flash_label="Automatisation désactivée et climatisation éteinte.",
+            )
+        except LockLostError:
+            current_app.logger.warning(
+                "[actions] Manual action aborted: automation lock was stolen"
+            )
+            flash(
+                "Action annulée : le verrou d'automatisation a été perdu. "
+                "Veuillez réessayer.",
+                "error",
+            )
+        return redirect(url_for(ROUTE_INDEX))
 
 
 @dashboard_bp.get("/history")
@@ -1434,29 +1149,21 @@ def history_page() -> str:
 def actions_page() -> str:
     settings_store = current_app.extensions["settings_store"]
     state_store = current_app.extensions["state_store"]
-    
+
     try:
         settings = settings_store.read()
     except StoreError:
         settings = {}
-    
+
     try:
         state = state_store.read()
     except StoreError:
         state = {}
-    
-    # Get scene configuration for status display
-    aircon_scenes = settings.get("aircon_scenes", {})
-    missing_scenes = {
-        key: not aircon_scenes.get(key)
-        for key in ["winter", "summer", "fan", "off"]
-    }
-    
+
     return render_template(
         "actions.html",
         settings=settings,
         state=state,
-        missing_scenes=missing_scenes,
     )
 
 

@@ -27,12 +27,6 @@
     "fan_speed": 3,
     "ac_mode": 2
   },
-  "aircon_scenes": {
-    "winter": "YOUR_WINTER_SCENE_UUID",
-    "summer": "YOUR_SUMMER_SCENE_UUID",
-    "fan": "YOUR_FAN_SCENE_UUID",
-    "off": "YOUR_OFF_SCENE_UUID"
-  },
   "ifttt_webhooks": {
     "winter": "https://maker.ifttt.com/trigger/switchbot_winter/with/key/YOUR_IFTTT_KEY",
     "summer": "https://maker.ifttt.com/trigger/switchbot_summer/with/key/YOUR_IFTTT_KEY",

@@ -219,3 +219,13 @@
 - Animations limitées à `transform` et `opacity`
 - Intersection Observer pour optimisations basées sur la visibilité
 
+[2026-12-19 20:23:40] - Suppression des scènes aircon configurables (commandes directes uniquement)
+
+## Pilotage climatisation direct (`setAll` / `turnOff`)
+- Les sections historiques ci-dessus décrivant la cascade `aircon_scenes` (`extract_aircon_scenes`, `_trigger_scene`, `_trigger_aircon_action`, `_update_scene_ids`, `/actions/aircon_on*`, `/actions/aircon_off`) sont **superseded** depuis le 2026-12-19.
+- `AutomationService` appelle directement `_send_aircon_setall` (ON/ventilation) et `_send_aircon_off` (OFF) sur `aircon_device_id`.
+- Idempotence : `_send_aircon_setall` et `_send_aircon_off` évitent les doublons via `assumed_aircon_power`, `assumed_aircon_mode` et `assumed_aircon_parameter` ; les deux acceptent `force: bool = False` pour autoriser les répétitions `off_repeat` (y compris en mode ventilation via `_send_direct_fan_mode`).
+- Actions manuelles (`routes.py`) : seuls `POST /actions/run_once` (arrière-plan) et `POST /actions/quick_off` (désactive `automation_enabled` et appelle `_execute_manual_off` sous verrou + `LockLostError`) restent exposés.
+- `SwitchBotClient.get_scenes()` et `run_scene()` demeurent disponibles comme primitives génériques v1.1 dans `switchbot_api.py`.
+- Rétrocompatibilité stockage : toute clé `aircon_scenes` résiduelle en PostgreSQL ou JSON est ignorée sans migration destructive.
+

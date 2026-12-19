@@ -1,12 +1,12 @@
 # Configuration du SwitchBot Dashboard v2
 
-**TL;DR** : Le Dashboard utilise PostgreSQL par défaut avec fallback JSON hors production (alerte + `503` en production), implémente une cascade Scènes→Commandes directes pour la résilience, et suit les quotas API SwitchBot avec alertes configurables. Toute la configuration persiste dans `settings.json` sauf les secrets qui restent en `.env`.
+**TL;DR** : Le Dashboard utilise PostgreSQL par défaut avec fallback JSON hors production (alerte + `503` en production), pilote la climatisation via commandes directes SwitchBot (`setAll` / `turnOff`), et suit les quotas API SwitchBot avec alertes configurables. Toute la configuration persiste dans `settings.json` sauf les secrets qui restent en `.env`.
 
 ## Le problème : Pourquoi une configuration complexe ?
 
 Vous déployez un dashboard de climatisation qui doit tourner 24/7. Entre les redéploy Render qui réinitialisent les fichiers, les quotas SwitchBot qui limitent les appels, et les commandes directes qui échouent parfois, vous vous retrouvez avec un système qui perd son état à chaque restart.
 
-La configuration devient un casse-tête : les IDs de devices changent, les scènes ne s'exécutent pas, et vous perdez le suivi du quota API au milieu de la journée. Pire encore, le scheduler continue de tourner avec des paramètres obsolètes.
+La configuration devient un casse-tête : les IDs de devices changent et vous perdez le suivi du quota API au milieu de la journée. Pire encore, le scheduler continue de tourner avec des paramètres obsolètes.
 
 ## La solution : Une architecture à trois couches
 
@@ -85,12 +85,6 @@ Ce fichier contient tous les réglages qui survivent aux redeploys :
     "fan_speed": 2
   },
   "api_quota_warning_threshold": 250,
-  "aircon_scenes": {
-    "winter": "SCENE_WINTER_UUID",
-    "summer": "SCENE_SUMMER_UUID",
-    "fan": "SCENE_FAN_UUID",
-    "off": "SCENE_OFF_UUID"
-  },
   "off_repeat_count": 2,
   "off_repeat_interval_seconds": 10,
   "timezone": "Europe/Paris",
@@ -98,18 +92,13 @@ Ce fichier contient tous les réglages qui survivent aux redeploys :
 }
 ```
 
-### 3. Cascade de résilience Scènes → Commandes
+### 3. Commandes directes SwitchBot
 
-Le système implémente deux niveaux de fallback pour garantir l'exécution :
+L'automatisation pilote directement la télécommande IR (`aircon_device_id`) via `send_command` :
 
 ```python
-# 1. Scène SwitchBot (priorité)
-if scenes.get(action):
-    switchbot_client.run_scene(scene_id)
-
-# 2. Commande directe (fallback)
-elif action == "off":
-    switchbot_client.send_command(device_id, command="turnOff")
+if action == "off":
+    switchbot_client.send_command(device_id, command="turnOff", parameter="default")
 else:
     switchbot_client.send_command(device_id, command="setAll", parameter=params)
 ```

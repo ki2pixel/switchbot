@@ -1,3 +1,18 @@
+[2026-12-19 20:23:40] - Suppression des 4 scènes SwitchBot de climatisation et rebuild venv Python 3.12
+- Décision : Supprimer intégralement les scènes de climatisation configurables (`aircon_scenes` : UI `/actions`, `/reglages`, CSS, backend `aircon.py`/`automation.py`/`routes.py`, 5 routes `POST /actions/aircon_on*` et `POST /actions/aircon_off`, clé dans `config/settings.json.example` et `config/settings.json` local) tout en conservant `Exécuter une fois`, `Arrêt rapide` et les primitives génériques `SwitchBotClient.get_scenes()` / `run_scene()`.
+- Motivation : Les scènes n'étaient plus utilisées ni configurées en production et `setAll`/`turnOff` assure un pilotage plus fiable et déterministe. Une suppression limitée à l'UI aurait laissé un risque de configuration fantôme si `aircon_scenes` restait renseigné en base ou localement.
+- Alternatives écartées :
+  - Suppression UI seule sur `/actions` : écartée (risque d'exécution silencieuse d'anciennes scènes stockées).
+  - Conservation des 5 routes `POST /actions/aircon_on*` / `aircon_off` : écartée après vérification qu'aucun script externe ne les appelle.
+  - Suppression de `SwitchBotClient.get_scenes()` / `run_scene()` : écartée pour préserver le wrapper générique API v1.1.
+- Implémentation :
+  - `automation.py` exécute directement `_send_aircon_setall` / `_send_aircon_off`, avec ajout de `force: bool = False` sur `_send_aircon_setall` (propagé depuis `_send_direct_fan_mode`) afin que `off_repeat` fonctionne aussi en mode ventilation (`fan_mode_during_window`).
+  - `routes.py` simplifie `quick_off` autour de `_execute_manual_off` (verrou + `LockLostError`).
+  - Aucune migration destructive en PostgreSQL : les anciennes clés `aircon_scenes` éventuelles sont ignorées à la lecture.
+  - Rebuild de `/mnt/venv_ext4/venv_switchbot` sous Python 3.12.3 suite à l'upgrade Ubuntu 22.04 → 24.04.
+- Validation : `329 passed, 1 skipped, 14 warnings` ; couverture cumulée 86% (`aircon.py` 82%, `automation.py` 85%, `routes.py` 87%) ; zéro référence résiduelle dans `switchbot_dashboard/` et `config/settings.json.example`.
+- Références croisées : `activeContext.md`, `progress.md`, `systemPatterns.md` (entrée 2026-12-19).
+
 [2026-11-16 21:57:00] - Optimisation des règles Antigravity et indexation projet
 - Décision : Créer `.antigravityignore` et compacter les règles `.agents/rules/` (`codingstandards.md`, `v5.md`, `prompt-injection-guard.md`, `skills-integration.md`, `test-strategy.md`) pour éliminer l'alerte « You have exceeded the maximum token limit for this file ».
 - Motivation : L'IDE Antigravity applique un seuil spécifique (~750 mots / ~5,5 Ko). Plusieurs règles dépassaient largement ce seuil (jusqu'à 11,7 Ko), créant une surcharge de contexte `always_on` de 42,8 Ko à chaque tour d'interaction.

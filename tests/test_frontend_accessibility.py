@@ -88,13 +88,11 @@ class TestAccessibilityCompliance:
             )
 
     def test_settings_heading_hierarchy(self):
-        """Profil hiver/été and Scènes favorites headings must be h3, not h2, to maintain
+        """Profil hiver/été headings must be h3, not h2, to maintain
         proper heading hierarchy (P3.3 fix)."""
         path = os.path.join(TEMPLATES_DIR, "settings.html")
         content = _read_file(path)
-        # Direct check: no h2 containing "Profil" or "Scènes"
         assert not re.search(r"<h2[^>]*>.*?Profil", content), "Profil headings must use h3, not h2"
-        assert not re.search(r"<h2[^>]*>.*?Sc\u00e8nes", content), "Scenes headings must use h3, not h2"
 
     def test_loaders_aria_live_region(self):
         """loaders.js must create an aria-live region for loader announcements

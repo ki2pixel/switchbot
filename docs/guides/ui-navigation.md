@@ -59,12 +59,6 @@ SWITCHBOT_STATE_PATH=config/state.json
     "fan_speed": 3,
     "ac_mode": 5
   },
-  "aircon_scenes": {
-    "winter": "UUID_SCENE_WINTER",
-    "summer": "UUID_SCENE_SUMMER",
-    "fan": "UUID_SCENE_FAN",
-    "off": "UUID_SCENE_OFF"
-  },
   "api_quota_warning_threshold": 250,
   "off_repeat_count": 2,
   "off_repeat_interval_seconds": 10
@@ -177,18 +171,10 @@ def actions_page() -> str:
     except StoreError:
         state = {}
     
-    # Récupération des scènes configurées pour affichage de statut
-    aircon_scenes = settings.get("aircon_scenes", {})
-    missing_scenes = {
-        key: not aircon_scenes.get(key)
-        for key in ["winter", "summer", "fan", "off"]
-    }
-    
     return render_template(
         "actions.html",
         settings=settings,
         state=state,
-        missing_scenes=missing_scenes,
     )
 ```
 
@@ -305,26 +291,9 @@ Placer les boutons d'action critiques en haut de l'écran sur mobile force l'uti
 }
 ```
 
-### ❌ Ignorer les états visuels des actions
+### ❌ Ignorer les états visuels d'état actuel
 
-Ne pas montrer si une scène SwitchBot est correctement configurée crée de l'incertité pour l'utilisateur.
-
-```html
-# ❌ Éviter : bouton sans contexte de statut de configuration
-<button onclick="execute_action('winter_on')">Hiver</button>
-
-# ✅ Préférer : bouton avec affichage du statut de la scène
-<div class="scene-info">
-  <div class="scene-title">Climatisation ON – Hiver</div>
-  <div class="scene-status small {% if missing_scenes['winter'] %}text-warning{% else %}text-muted{% endif %}">
-    {% if missing_scenes['winter'] %}
-      Scène manquante
-    {% else %}
-      Scène configurée
-    {% endif %}
-  </div>
-</div>
-```
+La page `/actions` affiche **Exécuter une fois**, **Arrêt rapide** et l'état courant (`last_temperature`, `assumed_aircon_power`, `assumed_aircon_mode`) afin de confirmer immédiatement le mode actif après un déclenchement manuel.
 
 ### ❌ Oublier l'accessibilité
 

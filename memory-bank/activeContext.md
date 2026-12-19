@@ -1,5 +1,17 @@
 # Contexte Actif
 
+## Session 2026-12-19 — Suppression des 4 scènes SwitchBot de climatisation & rebuild venv Python 3.12
+- **[2026-12-19 20:23:40] - Pilotage climatisation simplifié en commandes directes (`setAll` / `turnOff`) uniquement** :
+  - Contexte : les 4 scènes SwitchBot (`winter`, `summer`, `fan`, `off`) n'étaient plus utilisées ni configurées en prod (*Scène manquante*), car `setAll` / `turnOff` est plus fiable.
+  - Backend : suppression de `AIRCON_SCENE_KEYS`, `AIRCON_SCENE_LABELS`, `extract_aircon_scenes` (`aircon.py`), de `_trigger_scene`/`_trigger_aircon_action` et du paramètre `scenes` (`automation.py`), ainsi que de `_build_scenes_context`, `_update_scene_ids`, `_execute_manual_scene`, `_execute_manual_setall`, `_handle_direct_action`, `_execute_aircon_action` et des 5 routes `POST /actions/aircon_on*` / `POST /actions/aircon_off` (`routes.py`).
+  - Correctif `off_repeat` fan : ajout de `force: bool = False` sur `AutomationService._send_aircon_setall` et propagation depuis `_send_direct_fan_mode` pour contourner l'idempotence lors des répétitions `off_repeat` en mode `fan_mode_during_window`.
+  - Primitives génériques : `SwitchBotClient.get_scenes()` et `run_scene()` conservés dans `switchbot_api.py`.
+  - Frontend & config : retrait de `<section class="scenes-section">` (`actions.html`), du bloc **Scènes favorites SwitchBot** et du compteur **Scènes configurées** (`settings.html`), du CSS mort `.scenes-section`/`.scene-*` (`actions.css`, `index.css` intact), et de `"aircon_scenes"` dans `config/settings.json.example` et `config/settings.json` local (non suivi par Git). Les éventuelles clés `aircon_scenes` résiduelles en PostgreSQL sont simplement ignorées à la lecture.
+  - Docs & règles : synchronisation de `AGENTS.md`, `.agents/rules/codingstandards.md`, `.agents/skills/aircon-cascade/SKILL.md`, `docs/core/configuration.md`, `docs/architecture/automation-engine.md`, `docs/guides/ui-navigation.md`, `docs/core/quickstart.md`.
+  - Environnement Ubuntu 24.04 : `/mnt/venv_ext4/venv_switchbot` reconstruit sous **Python 3.12.3** (`python3 -m venv --clear`) avec `requirements.txt`, `requirements-dev.txt` et `pytest-cov` (l'ancien venv pointait vers Python 3.10.12).
+  - Tests & couverture : **329 passed, 1 skipped, 14 warnings** (`DeprecationWarning` préexistants `utcnow()` sous Python 3.12) ; couverture ciblée **86%** (`aircon.py` 82%, `automation.py` 85%, `routes.py` 87%).
+  - Reste à faire : redémarrer le serveur pour vérifier visuellement `/actions` et `/reglages`, réparer les serveurs MCP impactés par l'upgrade Ubuntu 24.04, et surveiller les sujets Render déjà ouverts (quota Free ~744 h/750 h).
+
 ## Session 2026-12-12 — Incident Render Free et séparation liveness/readiness
 - **[2026-12-12 17:24:28] - Diagnostic confirmé de l’incident UptimeRobot du 11 décembre 2026** :
   - Incident **15:27:19–15:57:47 UTC** (30 min 28 s) ; réponse `503` avec `X-Render-Routing: hibernate-wake-error`, sans `X-Render-Origin-Server: gunicorn`, sans `Content-Type: application/json`.

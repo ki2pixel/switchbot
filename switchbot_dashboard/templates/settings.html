@@ -22,7 +22,7 @@
         <div class="page-header-main">
           <h1 class="h3 mb-0">Réglages SwitchBot</h1>
           <p class="page-subtitle text-muted mb-0">
-            Configurez les fenêtres horaires, profils hiver/été, scènes et seuils avancés.
+            Configurez les fenêtres horaires, profils hiver/été et seuils avancés.
           </p>
         </div>
       </header>
@@ -459,34 +459,6 @@
                 <div class="mt-4">
                   <button class="btn btn-primary w-100 w-md-auto" type="submit">Enregistrer les réglages</button>
                 </div>
-
-                <hr class="my-4" />
-
-                <h3 class="h6">
-                  Scènes favorites SwitchBot
-                </h3>
-                <p class="small text-muted">
-                  Renseignez les IDs des scènes favorites (SwitchBot → Scenes) utilisées par l'automatisation.
-                </p>
-                <div class="row g-3">
-                  {% for key in aircon_scene_keys %}
-                    <div class="col-12 col-md-6 col-lg-3">
-                      <label class="form-label" for="scene_{{ key }}_id">{{ aircon_scene_labels[key] }}</label>
-                      <input
-                        class="form-control"
-                        id="scene_{{ key }}_id"
-                        name="scene_{{ key }}_id"
-                        value="{{ aircon_scenes[key] }}"
-                        placeholder="UUID scène"
-                      />
-                      {% if missing_scenes[key] %}
-                        <div class="form-text text-warning">Non configuré</div>
-                      {% else %}
-                        <div class="form-text text-success">Prêt</div>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
               </form>
             </div>
           </div>
@@ -510,12 +482,6 @@
                   {% else %}
                     Aucune
                   {% endif %}
-                </dd>
-
-
-                <dt class="col-7">Scènes configurées</dt>
-                <dd class="col-5 text-end">
-                  {{ configured_scenes_count }} / {{ aircon_scene_keys | length }}
                 </dd>
               </dl>
               <div class="mt-3">

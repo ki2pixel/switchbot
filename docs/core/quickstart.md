@@ -8,16 +8,16 @@
 
 Vous gérez des appareils SwitchBot à travers les saisons. Votre climatiseur fonctionne trop longtemps, les températures fluctuent de manière imprévisible, et le contrôle manuel devient fastidieux. Vous avez besoin d'une automatisation qui respecte vos horaires, gère les problèmes réseau avec élégance, et n'épuise pas votre quota API.
 
-Le SwitchBot Dashboard résout ce problème avec une automatisation basée sur des scènes, un suivi des quotas, et une cascade de fallback robuste qui garantit que vos appareils répondent même lorsque la méthode principale échoue.
+Le SwitchBot Dashboard résout ce problème avec une automatisation par commandes directes SwitchBot (`setAll` / `turnOff`), un suivi des quotas, des gardes d'idempotence et des répétitions OFF configurables.
 
 ## La Solution : Aperçu de l'Architecture
 
-Le dashboard implémente une cascade d'automatisation à deux niveaux :
+Le dashboard pilote directement la télécommande IR (`aircon_device_id`) :
 
-1. **Scènes SwitchBot** (basées API) - Déclencheur d'automatisation primaire via des scènes prédéfinies dans votre application SwitchBot
-2. **Commandes Directes** (au niveau device) - Fallback quand aucune scène n'est configurée ou si l'exécution de la scène échoue
+1. **Commandes `setAll`** — Activation hiver, été ou ventilation selon le profil configuré
+2. **Commandes `turnOff`** — Arrêt idempotent avec répétitions configurables (`off_repeat_count`)
 
-Cette cascade s'exécute sur un scheduler qui respecte les fenêtres horaires, implémente des commandes OFF idempotentes, et traite chaque appel API contre votre quota quotidien. Le système stocke l'état dans PostgreSQL (recommandé) avec fallback filesystem pour la résilience.
+Cette exécution s'appuie sur un scheduler qui respecte les fenêtres horaires et comptabilise chaque appel API dans votre quota quotidien. Le système stocke l'état dans PostgreSQL (recommandé) avec fallback filesystem hors production.
 
 ## Implémentation : Configuration et Mise en Place
 
@@ -90,16 +90,8 @@ Configurez vos appareils via l'interface web à `http://127.0.0.1:5000/settings`
 
 ```json
 {
-  "devices": {
-    "meter_device_id": "VOTRE_ID_DEVICE_METRE",
-    "aircon_device_id": "VOTRE_ID_DEVICE_CLIMATISEUR"
-  },
-  "aircon_scenes": {
-    "winter": "1234567890abcdef1234567890abcdef",
-    "summer": "abcdef1234567890abcdef1234567890",
-    "fan": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
-    "off": "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5"
-  }
+  "meter_device_id": "VOTRE_ID_DEVICE_METRE",
+  "aircon_device_id": "VOTRE_ID_DEVICE_CLIMATISEUR"
 }
 ```
 
@@ -151,7 +143,7 @@ STORE_BACKEND=filesystem
 ### Épuisement du Quota API
 
 **Problème** : Quota API quotidien épuisé prématurément
-**Solution** : Configurez des scènes favorites pour contrôler vos climatiseurs de manière groupée ou utilisez les commandes API directes, et surveillez l'utilisation via la bannière de quota du dashboard.
+**Solution** : Activez le polling adaptatif, ajustez `aircon_poll_cooldown_minutes` et surveillez l'utilisation via la bannière de quota du dashboard.
 
 ### Scheduler Non Démarré
 
@@ -192,7 +184,7 @@ Toujours tester l'endpoint `/healthz` après chaque déploiement ou changement d
 Une fois en fonctionnement :
 
 1. **Configurez les fenêtres horaires** dans l'interface des paramètres pour les périodes de contrôle automatisé
-2. **Testez la cascade** en déclenchant les scènes SwitchBot et en vérifiant le comportement de fallback vers les commandes directes
+2. **Testez l'exécution manuelle** depuis `/actions` (**Exécuter une fois** et **Arrêt rapide**) en vérifiant l'envoi des commandes `setAll` / `turnOff`
 3. **Surveillez les quotas** via le suivi temps réel du dashboard
 4. **Consultez l'historique** via le dashboard de monitoring Chart.js
 5. **Personnalisez les thèmes** si le glassmorphism sombre par défaut nécessite des ajustements

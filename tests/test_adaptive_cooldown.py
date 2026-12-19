@@ -23,7 +23,7 @@ class MemoryStore:
 class DummyClient:
     def __init__(self, temperature: float, quota_tracker: ApiQuotaTracker | None = None) -> None:
         self.temperature = temperature
-        self.run_scene_calls: list[str] = []
+        self.send_command_calls: list[dict[str, Any]] = []
         self._quota_tracker = quota_tracker
 
     def _record_quota(self) -> None:
@@ -34,9 +34,23 @@ class DummyClient:
         self._record_quota()
         return {"body": {"temperature": self.temperature, "humidity": 50}}
 
-    def run_scene(self, scene_id: str) -> None:
+    def send_command(
+        self,
+        device_id: str,
+        *,
+        command: str,
+        parameter: str = "default",
+        command_type: str = "command",
+    ) -> None:
         self._record_quota()
-        self.run_scene_calls.append(scene_id)
+        self.send_command_calls.append(
+            {
+                "device_id": device_id,
+                "command": command,
+                "parameter": parameter,
+                "command_type": command_type,
+            }
+        )
 
 
 
@@ -60,10 +74,6 @@ def _default_settings() -> dict[str, Any]:
             "target_temp": 21.0,
             "ac_mode": 5,
             "fan_speed": 3,
-        },
-        "aircon_scenes": {
-            "winter": "scene-w",
-            "off": "scene-off",
         },
     }
 
@@ -92,7 +102,7 @@ def test_adaptive_cooldown_blocks_on_action_for_5_minutes() -> None:
     
     initial_state = {
         "assumed_aircon_power": "on",
-        "last_action": "scene(scene-w) (automation_winter_on)",
+        "last_action": "setAll(21,5,3,on)",
         "last_action_at": last_action_at,
     }
     
@@ -105,10 +115,10 @@ def test_adaptive_cooldown_blocks_on_action_for_5_minutes() -> None:
     service.run_once()
 
     # Cooldown encore actif (4m30s < 5min) → Aucune nouvelle action
-    assert client.run_scene_calls == []
+    assert client.send_command_calls == []
     state = state_store.read()
     assert state["assumed_aircon_power"] == "on"
-    assert state["last_action"] == "scene(scene-w) (automation_winter_on)"
+    assert state["last_action"] == "setAll(21,5,3,on)"
 
 
 def test_adaptive_cooldown_allows_on_action_after_5_minutes() -> None:
@@ -121,7 +131,7 @@ def test_adaptive_cooldown_allows_on_action_after_5_minutes() -> None:
     
     initial_state = {
         "assumed_aircon_power": "on",
-        "last_action": "scene(scene-w) (automation_winter_on)",
+        "last_action": "setAll(21,5,3,on)",
         "last_action_at": last_action_at,
     }
     
@@ -134,7 +144,7 @@ def test_adaptive_cooldown_allows_on_action_after_5_minutes() -> None:
     service.run_once()
 
     # Cooldown expiré (5m01s > 5min) → Nouvelle action autorisée
-    assert client.run_scene_calls == ["scene-w"]
+    assert [c["command"] for c in client.send_command_calls] == ["setAll"]
 
 
 def test_adaptive_cooldown_blocks_off_action_for_1_minute() -> None:
@@ -147,7 +157,7 @@ def test_adaptive_cooldown_blocks_off_action_for_1_minute() -> None:
     
     initial_state = {
         "assumed_aircon_power": "off",
-        "last_action": "scene(scene-off) (automation_summer_off)",
+        "last_action": "turnOff",
         "last_action_at": last_action_at,
     }
     
@@ -160,7 +170,7 @@ def test_adaptive_cooldown_blocks_off_action_for_1_minute() -> None:
     service.run_once()
 
     # Cooldown encore actif (45s < 1min) → Aucune nouvelle action
-    assert client.run_scene_calls == []
+    assert client.send_command_calls == []
     state = state_store.read()
     assert state["assumed_aircon_power"] == "off"
 
@@ -175,7 +185,7 @@ def test_adaptive_cooldown_allows_off_action_after_1_minute() -> None:
     
     initial_state = {
         "assumed_aircon_power": "off",
-        "last_action": "scene(scene-off) (automation_summer_off)",
+        "last_action": "turnOff",
         "last_action_at": last_action_at,
     }
     
@@ -188,7 +198,7 @@ def test_adaptive_cooldown_allows_off_action_after_1_minute() -> None:
     service.run_once()
 
     # Cooldown expiré (1m01s > 1min) → Nouvelle action autorisée
-    assert client.run_scene_calls == ["scene-w"]
+    assert [c["command"] for c in client.send_command_calls] == ["setAll"]
     state = state_store.read()
     assert state["assumed_aircon_power"] == "on"
 
@@ -208,7 +218,7 @@ def test_adaptive_cooldown_falls_back_to_default() -> None:
     
     initial_state = {
         "assumed_aircon_power": "on",
-        "last_action": "scene(scene-w) (automation_winter_on)",
+        "last_action": "setAll(21,5,3,on)",
         "last_action_at": last_action_at,
     }
     
@@ -221,7 +231,7 @@ def test_adaptive_cooldown_falls_back_to_default() -> None:
     service.run_once()
 
     # Cooldown default actif (90s < 120s) → Aucune nouvelle action
-    assert client.run_scene_calls == []
+    assert client.send_command_calls == []
 
 
 def test_adaptive_cooldown_logs_remaining_time(caplog: Any) -> None:
@@ -235,7 +245,7 @@ def test_adaptive_cooldown_logs_remaining_time(caplog: Any) -> None:
     
     initial_state = {
         "assumed_aircon_power": "on",
-        "last_action": "scene(scene-w) (automation_winter_on)",
+        "last_action": "setAll(21,5,3,on)",
         "last_action_at": last_action_at,
     }
     

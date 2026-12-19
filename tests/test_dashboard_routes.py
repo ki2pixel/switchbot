@@ -5,6 +5,7 @@ import datetime as dt
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
 from flask import Flask
 
 from bs4 import BeautifulSoup
@@ -51,7 +52,6 @@ class DummyScheduler:
 
 class DummyClient:
     def __init__(self) -> None:
-        self.scene_calls: list[str] = []
         self.command_calls: list[dict[str, object]] = []
         self._quota_tracker: ApiQuotaTracker | None = None
 
@@ -61,10 +61,6 @@ class DummyClient:
     def _record_quota(self) -> None:
         if self._quota_tracker:
             self._quota_tracker.record_call()
-
-    def run_scene(self, scene_id: str) -> None:
-        self._record_quota()
-        self.scene_calls.append(scene_id)
 
     def send_command(
         self,
@@ -190,7 +186,8 @@ class ClosedPoolPostgresStore(PostgresStore):
         return False
 
 
-def test_update_settings_persists_manual_presets_and_scenes() -> None:
+def test_update_settings_persists_manual_presets() -> None:
+    # Given: valid initial settings without aircon scenes
     initial_settings = {
         "automation_enabled": False,
         "mode": "winter",
@@ -208,7 +205,6 @@ def test_update_settings_persists_manual_presets_and_scenes() -> None:
         "aircon_device_id": "aircon",
         "winter": {"min_temp": 18.0, "max_temp": 24.0, "target_temp": 20.0, "fan_speed": 3, "ac_mode": 5},
         "summer": {"min_temp": 20.0, "max_temp": 28.0, "target_temp": 24.0, "fan_speed": 2, "ac_mode": 2},
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
     }
     app, settings_store, _state_store, scheduler, _tracker = _build_app(initial_settings)
 
@@ -236,26 +232,19 @@ def test_update_settings_persists_manual_presets_and_scenes() -> None:
         "summer_target_temp": "23",
         "summer_ac_mode": "2",
         "summer_fan_speed": "3",
-        "scene_winter_id": "scene-w",
-        "scene_summer_id": "scene-s",
-        "scene_fan_id": "scene-f",
-        "scene_off_id": "scene-off",
         "timezone": "Europe/Paris",
         "api_quota_warning_threshold": "250",
         "aircon_poll_cooldown_minutes": "10",
     }
 
+    # When: the settings form is submitted
     with app.test_client() as client:
         response = client.post("/settings", data=form, follow_redirects=False)
 
+    # Then: all remaining settings are persisted and scheduler is rescheduled
     assert response.status_code == 302
     persisted = settings_store.read()
-    assert persisted["aircon_scenes"] == {
-        "winter": "scene-w",
-        "summer": "scene-s",
-        "fan": "scene-f",
-        "off": "scene-off",
-    }
+    assert "aircon_scenes" not in persisted
     assert persisted["adaptive_polling_enabled"] is True
     assert persisted["idle_poll_interval_seconds"] == 900
     assert persisted["poll_warmup_minutes"] == 20
@@ -283,7 +272,6 @@ def test_update_settings_rejects_invalid_timezone_and_keeps_previous() -> None:
         "aircon_device_id": "aircon",
         "winter": {"min_temp": 18.0, "max_temp": 24.0, "target_temp": 20.0, "fan_speed": 3, "ac_mode": 5},
         "summer": {"min_temp": 20.0, "max_temp": 28.0, "target_temp": 24.0, "fan_speed": 2, "ac_mode": 2},
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
     }
     app, settings_store, _state_store, _scheduler, _tracker = _build_app(initial_settings)
 
@@ -308,10 +296,6 @@ def test_update_settings_rejects_invalid_timezone_and_keeps_previous() -> None:
         "summer_target_temp": "23",
         "summer_ac_mode": "2",
         "summer_fan_speed": "3",
-        "scene_winter_id": "",
-        "scene_summer_id": "",
-        "scene_fan_id": "",
-        "scene_off_id": "",
         "timezone": "Definitely/NotAZone",
         "api_quota_warning_threshold": "250",
     }
@@ -329,105 +313,73 @@ def test_update_settings_rejects_invalid_timezone_and_keeps_previous() -> None:
     assert "Fuseau horaire invalide" in error.get_text()
 
 
-def test_aircon_on_winter_runs_scene_and_updates_state() -> None:
-    settings = {
-        "mode": "winter",
-        "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "scene-w", "summer": "", "fan": "", "off": ""},
-    }
-    dummy_client = DummyClient()
-    app, settings_store, state_store, _scheduler, _tracker = _build_app(
-        settings,
-        initial_state={"assumed_aircon_power": "off"},
-        client=dummy_client,
+@pytest.mark.parametrize(
+    "removed_route",
+    [
+        "/actions/aircon_on",
+        "/actions/aircon_on_winter",
+        "/actions/aircon_on_summer",
+        "/actions/aircon_on_fan",
+        "/actions/aircon_off",
+    ],
+)
+def test_removed_aircon_scene_routes_return_404(removed_route: str) -> None:
+    # Given: a configured dashboard app
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {"mode": "winter", "aircon_device_id": "aircon"}
     )
 
+    # When: a removed scene action route is posted
     with app.test_client() as client:
-        response = client.post("/actions/aircon_on_winter", follow_redirects=False)
+        response = client.post(removed_route, follow_redirects=False)
 
-    assert response.status_code == 302
-    assert dummy_client.scene_calls == ["scene-w"]
-    state = _assert_quota_usage(state_store, expected_used=1)
-    assert state["assumed_aircon_power"] == "on"
-    assert state["last_action"].startswith("scene(scene-w)")
+    # Then: Flask returns 404 Not Found
+    assert response.status_code == 404
 
 
-
-
-def test_aircon_on_winter_falls_back_to_setall_when_missing_scene() -> None:
-    settings = {
-        "mode": "winter",
-        "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
-    }
-    dummy_client = DummyClient()
-    app, _settings_store, state_store, _scheduler, _tracker = _build_app(
-        settings,
-        client=dummy_client,
+def test_actions_page_hides_scenes_and_keeps_primary_actions() -> None:
+    # Given: an app whose persisted settings still contain legacy aircon_scenes
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {
+            "aircon_device_id": "aircon",
+            "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
+        },
+        initial_state={"last_temperature": 21.5, "assumed_aircon_power": "off"},
     )
 
+    # When: GET /actions is requested
     with app.test_client() as client:
-        response = client.post("/actions/aircon_on_winter", follow_redirects=True)
+        response = client.get("/actions")
 
+    # Then: only Exécuter une fois and Arrêt rapide remain, with no scenes section
     assert response.status_code == 200
-    assert dummy_client.scene_calls == []
-    assert len(dummy_client.command_calls) == 1
-    call = dummy_client.command_calls[0]
-    assert call["device_id"] == "aircon"
-    assert call["command"] == "setAll"
-    assert call["parameter"] == "22,5,3,on"
-    state = state_store.read()
-    assert state.get("last_action") == "setAll(22,5,3,on) (manual_winter)"
+    html = response.get_data(as_text=True)
+    assert "Exécuter une fois" in html
+    assert "Arrêt rapide" in html
+    assert "Scènes de climatisation" not in html
+    assert "Scène manquante" not in html
+    assert "scenes-section" not in html
 
 
-def test_aircon_on_winter_falls_back_to_setall_with_rounded_temperature() -> None:
-    # Given: a winter profile with a fractional target and no winter scene
-    settings = {
-        "mode": "winter",
-        "aircon_device_id": "aircon",
-        "winter": {"target_temp": 24.6, "fan_speed": 3, "ac_mode": 5},
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
-    }
-    dummy_client = DummyClient()
-    app, _settings_store, state_store, _scheduler, _tracker = _build_app(
-        settings,
-        client=dummy_client,
+def test_settings_page_hides_scene_inputs_and_summary_count() -> None:
+    # Given: an app whose persisted settings still contain legacy aircon_scenes
+    app, _settings_store, _state_store, _scheduler, _tracker = _build_app(
+        {
+            "mode": "winter",
+            "aircon_scenes": {"winter": "legacy-w", "summer": "", "fan": "", "off": ""},
+        }
     )
 
-    # When: the manual winter action falls back to the direct command
+    # When: GET /reglages is requested
     with app.test_client() as client:
-        client.post("/actions/aircon_on_winter", follow_redirects=True)
+        response = client.get("/reglages")
 
-    # Then: the setAll parameter uses the rounded integer temperature
-    call = dummy_client.command_calls[0]
-    assert call["command"] == "setAll"
-    assert call["parameter"] == "25,5,3,on"
-    assert state_store.read()["assumed_aircon_parameter"] == "25,5,3,on"
-
-
-
-
-def test_aircon_off_runs_off_scene_when_configured() -> None:
-    settings = {
-        "mode": "winter",
-        "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": "scene-off"},
-    }
-    dummy_client = DummyClient()
-    app, _settings_store, state_store, _scheduler, _tracker = _build_app(
-        settings,
-        initial_state={"assumed_aircon_power": "on"},
-        client=dummy_client,
-    )
-
-    with app.test_client() as client:
-        response = client.post("/actions/aircon_off", follow_redirects=False)
-
-    assert response.status_code == 302
-    assert dummy_client.scene_calls == ["scene-off"]
-    state = _assert_quota_usage(state_store, expected_used=1)
-    assert state["assumed_aircon_power"] == "off"
-    assert state["last_action"].startswith("scene(scene-off)")
+    # Then: scene inputs and configured-scenes summary are absent
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Scènes favorites" not in html
+    assert "scene_winter_id" not in html
+    assert "Scènes configurées" not in html
 
 
 def test_healthz_returns_static_liveness_payload() -> None:
@@ -880,12 +832,12 @@ def test_history_api_data_returns_400_for_invalid_range() -> None:
     assert "start time must be before end time" in payload["error"]
 
 
-def test_quick_off_prefers_scene_and_disables_automation() -> None:
+def test_quick_off_sends_turnoff_and_disables_automation() -> None:
+    # Given: automation enabled with a configured aircon_device_id
     settings = {
         "automation_enabled": True,
         "mode": "winter",
         "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": "scene-off"},
     }
     dummy_client = DummyClient()
     app, settings_store, state_store, _scheduler, _tracker = _build_app(
@@ -894,24 +846,51 @@ def test_quick_off_prefers_scene_and_disables_automation() -> None:
         client=dummy_client,
     )
 
+    # When: quick_off is triggered
     with app.test_client() as client:
         response = client.post("/actions/quick_off", follow_redirects=False)
 
+    # Then: turnOff is sent directly and automation is disabled
     assert response.status_code == 302
-    assert dummy_client.scene_calls == ["scene-off"]
+    assert [c["command"] for c in dummy_client.command_calls] == ["turnOff"]
     persisted_settings = settings_store.read()
     assert persisted_settings["automation_enabled"] is False
     state = _assert_quota_usage(state_store, expected_used=1)
     assert state["assumed_aircon_power"] == "off"
-    assert state["last_action"].startswith("scene(scene-off)")
+    assert state["last_action"] == "turnOff (quick_off)"
+
+
+def test_quick_off_missing_aircon_id_flashes_error() -> None:
+    # Given: automation enabled without aircon_device_id
+    settings = {
+        "automation_enabled": True,
+        "mode": "winter",
+        "aircon_device_id": "",
+    }
+    dummy_client = DummyClient()
+    app, settings_store, _state_store, _scheduler, _tracker = _build_app(
+        settings,
+        initial_state={"assumed_aircon_power": "on"},
+        client=dummy_client,
+    )
+
+    # When: quick_off is triggered
+    with app.test_client() as client:
+        response = client.post("/actions/quick_off", follow_redirects=True)
+
+    # Then: automation is disabled, no command is sent, and an error is flashed
+    assert response.status_code == 200
+    assert dummy_client.command_calls == []
+    assert settings_store.read()["automation_enabled"] is False
+    assert "aircon_device_id manquant" in response.get_data(as_text=True)
 
 
 def test_quick_off_multiple_calls_accumulate_quota_usage() -> None:
+    # Given: automation enabled with aircon_device_id
     settings = {
         "automation_enabled": True,
         "mode": "winter",
         "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": "scene-off"},
     }
     dummy_client = DummyClient()
     app, settings_store, state_store, _scheduler, _tracker = _build_app(
@@ -920,13 +899,16 @@ def test_quick_off_multiple_calls_accumulate_quota_usage() -> None:
         client=dummy_client,
     )
 
+    # When: quick_off is called twice
     with app.test_client() as client:
         client.post("/actions/quick_off", follow_redirects=False)
         client.post("/actions/quick_off", follow_redirects=False)
 
+    # Then: both turnOff calls count toward quota usage
     state = _assert_quota_usage(state_store, expected_used=2)
+    assert [c["command"] for c in dummy_client.command_calls] == ["turnOff", "turnOff"]
     assert state["assumed_aircon_power"] == "off"
-    assert state["last_action"].endswith("(quick_off)")
+    assert state["last_action"] == "turnOff (quick_off)"
     persisted_settings = settings_store.read()
     assert persisted_settings["automation_enabled"] is False
 
@@ -1300,30 +1282,6 @@ def test_devices_page_enriches_device_status() -> None:
     assert "V3.9-2.4" in html
 
 
-def test_aircon_on_fan_runs_scene_and_updates_state_with_mode() -> None:
-    settings = {
-        "mode": "summer",
-        "aircon_device_id": "aircon",
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "scene-fan", "off": ""},
-    }
-    dummy_client = DummyClient()
-    app, settings_store, state_store, _scheduler, _tracker = _build_app(
-        settings,
-        initial_state={"assumed_aircon_power": "off"},
-        client=dummy_client,
-    )
-
-    with app.test_client() as client:
-        response = client.post("/actions/aircon_on_fan", follow_redirects=False)
-
-    assert response.status_code == 302
-    assert dummy_client.scene_calls == ["scene-fan"]
-    state = state_store.read()
-    assert state["assumed_aircon_power"] == "on"
-    assert state["assumed_aircon_mode"] == 4
-    assert state["last_action"].startswith("scene(scene-fan)")
-
-
 # ──────────────────────────────────────────────────────────────
 # SEC-02 / SEC-03 Input Validation Tests
 # ──────────────────────────────────────────────────────────────
@@ -1354,10 +1312,6 @@ def _default_form() -> dict[str, str]:
         "summer_target_temp": "23",
         "summer_ac_mode": "2",
         "summer_fan_speed": "3",
-        "scene_winter_id": "sceneW",
-        "scene_summer_id": "sceneS",
-        "scene_fan_id": "sceneFan",
-        "scene_off_id": "sceneOff",
         "timezone": "Europe/Paris",
         "api_quota_warning_threshold": "250",
         "aircon_poll_cooldown_minutes": "10",
@@ -1373,38 +1327,8 @@ def _build_settings_app() -> tuple:
         "aircon_device_id": "aircon",
         "winter": {"min_temp": 18.0, "max_temp": 24.0, "target_temp": 20.0, "fan_speed": 3, "ac_mode": 5},
         "summer": {"min_temp": 20.0, "max_temp": 28.0, "target_temp": 24.0, "fan_speed": 2, "ac_mode": 2},
-        "aircon_scenes": {"winter": "", "summer": "", "fan": "", "off": ""},
     }
     return _build_app(initial)
-
-
-def test_sec02_rejects_invalid_scene_id() -> None:
-    """SEC-02: Scene IDs with special characters are rejected."""
-    app, settings_store, _state, _sched, _qt = _build_settings_app()
-    form = _default_form()
-    form["scene_winter_id"] = "scene<script>alert(1)</script>"
-
-    with app.test_client() as client:
-        response = client.post("/settings", data=form, follow_redirects=True)
-
-    assert response.status_code == 200
-    # Scene should NOT be persisted
-    persisted = settings_store.read()
-    assert persisted["aircon_scenes"]["winter"] == ""
-
-
-def test_sec02_rejects_overlength_scene_id() -> None:
-    """SEC-02: Scene IDs longer than 50 characters are rejected."""
-    app, settings_store, _state, _sched, _qt = _build_settings_app()
-    form = _default_form()
-    form["scene_winter_id"] = "a" * 51
-
-    with app.test_client() as client:
-        response = client.post("/settings", data=form, follow_redirects=True)
-
-    assert response.status_code == 200
-    persisted = settings_store.read()
-    assert persisted["aircon_scenes"]["winter"] == ""
 
 
 def test_sec02_temp_bounds_auto_swap() -> None:

@@ -180,7 +180,6 @@ class TestCSSCompositorSafety:
         """Keyboard focus must be visible with a high-contrast outline."""
         css = _read_file(os.path.join(CSS_DIR, "actions.css"))
         assert ".action-btn:focus-visible" in css
-        assert ".scene-btn:focus-visible" in css
         assert "outline: 2px solid var(--sb-accent)" in css
 
     def test_focus_visible_outline_on_copy_button(self):

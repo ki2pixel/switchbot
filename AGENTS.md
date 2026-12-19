@@ -13,7 +13,7 @@
 - **Worker deployment**: `run_worker.py` starts a standalone scheduler process with `SCHEDULER_ENABLED=true`; use it when the web service runs with `SCHEDULER_ENABLED=false` (see `docs/core/deployment.md`).
 
 ## 3. Automation & API Integration
-- **Cascade**: Tick calls evaluate timezone windows, hysteresis, cooldowns, and off-repeat, then execute Scenes (`aircon_scenes`) → Direct commands (`send_command`), with OFF idempotence.
+- **Aircon Commands**: Tick calls evaluate timezone windows, hysteresis, cooldowns, and off-repeat, then execute direct commands (`setAll` / `turnOff` via `send_command`), with idempotence (`force=True` on `off_repeat`). Configurable `aircon_scenes` have been removed (generic `SwitchBotClient.get_scenes()` / `run_scene()` primitives remain).
 - **Scheduler**: `SchedulerService` supports adaptive polling (`in_window`, `warmup`, `idle`, `pending_off_repeat`, `fixed`) and must be rescheduled after settings mutations.
 - **IFTTT**: (Deprecated/Removed) IFTTT integration is no longer part of this product. Ignore any legacy documentation or security expectations related to it.
 - **Quotas**: Track API quotas around every request with `ApiQuotaTracker`; quota headers are captured on every response, and `get_devices` is a common refresh path.

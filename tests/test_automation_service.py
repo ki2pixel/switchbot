@@ -43,7 +43,6 @@ class DummyClient:
         aircon_fan_speed: int = 3,
     ) -> None:
         self.temperature = temperature
-        self.run_scene_calls: list[str] = []
         self.send_command_calls: list[dict[str, Any]] = []
         self.last_quota_snapshot: dict[str, int] | None = None
         self._quota_tracker = quota_tracker
@@ -71,21 +70,6 @@ class DummyClient:
                     "fanSpeed": self.aircon_fan_speed,
                 }
             }
-
-    def run_scene(self, scene_id: str) -> None:
-        self._record_quota()
-        self.run_scene_calls.append(scene_id)
-        if "off" in scene_id:
-            self.aircon_power = "off"
-        elif "-f" in scene_id or "fan" in scene_id:
-            self.aircon_power = "on"
-            self.aircon_mode = 4
-        elif "-w" in scene_id:
-            self.aircon_power = "on"
-            self.aircon_mode = 5
-        elif "-s" in scene_id:
-            self.aircon_power = "on"
-            self.aircon_mode = 2
 
     def send_command(
         self,
@@ -150,12 +134,6 @@ def _default_settings() -> dict[str, Any]:
             "target_temp": 24.0,
             "ac_mode": 2,
             "fan_speed": 2,
-        },
-        "aircon_scenes": {
-            "winter": "scene-w",
-            "summer": "scene-s",
-            "fan": "scene-f",
-            "off": "scene-off",
         },
     }
 
@@ -305,42 +283,29 @@ def test_run_once_records_history_once_on_normal_tick() -> None:
     history.record_state.assert_called_once()
 
 
-def test_run_once_prefers_winter_scene_and_records_quota() -> None:
+def test_run_once_sends_winter_setall_and_records_quota() -> None:
+    # Given: winter automation enabled and temperature below threshold
     settings = _default_settings()
     service, client, _settings_store, state_store = _build_service(
         settings=settings, temperature=17.0
     )
 
+    # When: one automation tick runs
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-w"]
-    state = state_store.read()
-    assert state["assumed_aircon_power"] == "on"
-    assert str(state["last_action"]).startswith("scene(")
-    assert int(state["api_requests_total"]) >= 1
-
-
-
-
-def test_run_once_falls_back_to_setall_when_scene_missing() -> None:
-    settings = _default_settings()
-    settings["aircon_scenes"]["winter"] = ""
-    service, client, _settings_store, state_store = _build_service(
-        settings=settings, temperature=17.0
-    )
-
-    service.run_once()
-
-    assert client.run_scene_calls == []
+    # Then: a direct setAll command is sent and quota is tracked
     assert len(client.send_command_calls) == 1
     command = client.send_command_calls[0]
     assert command["command"] == "setAll"
+    assert command["parameter"] == "21,5,3,on"
     state = state_store.read()
     assert state["assumed_aircon_power"] == "on"
     assert str(state["last_action"]).startswith("setAll(")
+    assert int(state["api_requests_total"]) >= 1
 
 
-def test_turn_off_outside_window_prefers_off_scene() -> None:
+def test_turn_off_outside_window_sends_turnoff_command() -> None:
+    # Given: outside time window with turn_off_outside_windows enabled
     settings = _default_settings()
     settings["time_windows"] = []
     settings["turn_off_outside_windows"] = True
@@ -348,26 +313,10 @@ def test_turn_off_outside_window_prefers_off_scene() -> None:
         settings=settings, temperature=23.0, initial_state={"assumed_aircon_power": "on"}
     )
 
+    # When: one automation tick runs
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-off"]
-    state = state_store.read()
-    assert state["assumed_aircon_power"] == "off"
-    assert "automation_off_outside_window" in state["last_action"]
-
-
-def test_turn_off_falls_back_to_turnoff_command_when_scene_missing() -> None:
-    settings = _default_settings()
-    settings["time_windows"] = []
-    settings["turn_off_outside_windows"] = True
-    settings["aircon_scenes"]["off"] = ""
-    service, client, _settings_store, state_store = _build_service(
-        settings=settings, temperature=23.0, initial_state={"assumed_aircon_power": "on"}
-    )
-
-    service.run_once()
-
-    assert client.run_scene_calls == []
+    # Then: a direct turnOff command is sent and state is updated
     assert len(client.send_command_calls) == 1
     command = client.send_command_calls[0]
     assert command["command"] == "turnOff"
@@ -393,7 +342,8 @@ def test_run_once_emits_detailed_logs(caplog: Any) -> None:
     service.run_once()
 
     # Ensure the automation took the expected action.
-    assert client.run_scene_calls == ["scene-w"]
+    assert len(client.send_command_calls) == 1
+    assert client.send_command_calls[0]["command"] == "setAll"
 
     messages = [record.message for record in caplog.records if record.name == "switchbot_dashboard.automation"]
     assert any("Automation tick started" in message for message in messages)
@@ -405,6 +355,7 @@ def test_run_once_emits_detailed_logs(caplog: Any) -> None:
 
 def test_winter_mode_above_max_temp_triggers_off_action() -> None:
     """Test que le mode hiver déclenche l'action OFF quand température > max_temp + hysteresis."""
+    # Given: winter mode with temperature above max_temp + hysteresis
     settings = _default_settings()
     settings["winter"]["min_temp"] = 24.0
     settings["winter"]["max_temp"] = 27.0
@@ -416,13 +367,15 @@ def test_winter_mode_above_max_temp_triggers_off_action() -> None:
         initial_state={"assumed_aircon_power": "on"},
     )
 
+    # When: one automation tick runs
     service.run_once()
 
-    # Vérifie que la scène OFF a été appelée
-    assert client.run_scene_calls == ["scene-off"]
+    # Then: turnOff command is sent directly
+    assert len(client.send_command_calls) == 1
+    assert client.send_command_calls[0]["command"] == "turnOff"
     state = state_store.read()
     assert state["assumed_aircon_power"] == "off"
-    assert "automation_winter_off" in state["last_action"]
+    assert state["last_action"] == "turnOff"
 
 
 def test_winter_mode_above_max_within_hysteresis_no_action() -> None:
@@ -440,7 +393,6 @@ def test_winter_mode_above_max_within_hysteresis_no_action() -> None:
     service.run_once()
 
     # Aucune action ne doit être déclenchée (hystérésis)
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
     state = state_store.read()
     # last_action ne devrait pas contenir winter_off ou winter_on
@@ -466,19 +418,18 @@ def test_winter_off_skipped_when_repeat_pending() -> None:
 
     # Premier tick : déclenche winter_off et planifie une répétition
     service.run_once()
-    assert client.run_scene_calls == ["scene-off"]
+    assert [c["command"] for c in client.send_command_calls] == ["turnOff"]
     state = state_store.read()
     assert state.get("pending_off_repeat") is not None
     assert state["pending_off_repeat"]["remaining"] == 1
 
     # Réinitialiser les compteurs du mock client
-    client.run_scene_calls.clear()
+    client.send_command_calls.clear()
 
     # Deuxième tick immédiat : température toujours > 27.3, mais répétition en attente
     service.run_once()
     
     # Aucune nouvelle action OFF ne doit être déclenchée
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
     state = state_store.read()
     # La répétition doit toujours être en attente
@@ -513,7 +464,6 @@ def test_winter_off_skipped_when_already_assumed_off() -> None:
 
     service.run_once()
 
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
 
     state = state_store.read()
@@ -606,10 +556,13 @@ def test_fan_mode_neutral_zone_auto_start() -> None:
 
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-f"]
+    assert len(client.send_command_calls) == 1
+    assert client.send_command_calls[0]["command"] == "setAll"
+    assert client.send_command_calls[0]["parameter"] == "21,4,3,on"
     state = state_store.read()
     assert state["assumed_aircon_power"] == "on"
-    assert "scene" in state["last_action"]
+    assert state["assumed_aircon_mode"] == 4
+    assert str(state["last_action"]).startswith("setAll(")
 
 
 def test_fan_mode_over_max_temp_switches_to_fan() -> None:
@@ -628,14 +581,18 @@ def test_fan_mode_over_max_temp_switches_to_fan() -> None:
 
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-f"]
+    assert len(client.send_command_calls) == 1
+    assert client.send_command_calls[0]["command"] == "setAll"
+    assert client.send_command_calls[0]["parameter"] == "21,4,3,on"
     state = state_store.read()
     assert state["assumed_aircon_power"] == "on"
-    assert "scene" in state.get("last_action", "")
+    assert state["assumed_aircon_mode"] == 4
+    assert str(state.get("last_action", "")).startswith("setAll(")
 
 
 def test_fan_mode_off_repeat_repeats_fan() -> None:
-    """Test que le cycle répétitif d'arrêt répète bien la commande de ventilation."""
+    """Test que le cycle répétitif d'arrêt répète bien la commande de ventilation via setAll(force=True)."""
+    # Given: fan mode with off_repeat_count=2
     settings = _default_settings()
     settings["fan_mode_during_window"] = True
     settings["off_repeat_count"] = 2
@@ -648,8 +605,9 @@ def test_fan_mode_off_repeat_repeats_fan() -> None:
         initial_state={"assumed_aircon_power": "on", "assumed_aircon_mode": 5, "last_action": "manual_on"}
     )
     
+    # When: first tick triggers fan mode and schedules repeat
     service.run_once()
-    assert client.run_scene_calls == ["scene-f"]
+    assert [c["parameter"] for c in client.send_command_calls] == ["21,4,3,on"]
     
     state = state_store.read()
     assert "pending_off_repeat" in state
@@ -658,11 +616,15 @@ def test_fan_mode_off_repeat_repeats_fan() -> None:
     state["pending_off_repeat"]["next_run_at"] = "2000-01-01T00:00:00+00:00"
     state["last_action_at"] = "2000-01-01T00:00:00+00:00"
     state_store.write(state)
-    client.run_scene_calls.clear()
+    client.send_command_calls.clear()
     
+    # When: repeat tick runs despite identical assumed fan state
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-f"]
+    # Then: setAll fan command is re-emitted because force=True bypasses idempotence
+    assert len(client.send_command_calls) == 1
+    assert client.send_command_calls[0]["command"] == "setAll"
+    assert client.send_command_calls[0]["parameter"] == "21,4,3,on"
 
 
 def test_fan_mode_turn_off_outside_window() -> None:
@@ -680,38 +642,9 @@ def test_fan_mode_turn_off_outside_window() -> None:
 
     service.run_once()
 
-    assert client.run_scene_calls == ["scene-off"]
+    assert [c["command"] for c in client.send_command_calls] == ["turnOff"]
     state = state_store.read()
     assert state["assumed_aircon_power"] == "off"
-
-
-def test_trigger_scene_no_scene_with_device_id_no_error(caplog: Any) -> None:
-    """Test qu'en mode direct, si la scène est manquante mais l'ID de l'appareil est présent, aucune erreur n'est remontée car le repli direct prendra le relais."""
-    settings = _default_settings()
-    settings["aircon_scenes"]["winter"] = ""
-    settings["aircon_device_id"] = "device-123"
-    
-    service, _, _, state_store = _build_service(
-        settings=settings, temperature=17.0
-    )
-    
-    caplog.set_level(logging.DEBUG, logger="switchbot_dashboard.automation")
-    
-    result = service._trigger_scene(
-        action_key="winter",
-        scene_id="",
-        state_reason="test",
-        assumed_power="on",
-        trigger="test",
-        aircon_device_id="device-123"
-    )
-    
-    assert result is False
-    state = state_store.read()
-    assert state.get("last_error") is None
-    
-    messages = [record.message for record in caplog.records if record.name == "switchbot_dashboard.automation"]
-    assert any("will use direct API commands" in message for message in messages)
 
 
 def test_automation_syncs_divergent_aircon_state() -> None:
@@ -722,7 +655,6 @@ def test_automation_syncs_divergent_aircon_state() -> None:
     settings = _default_settings()
     settings["mode"] = "summer"
     settings["fan_mode_during_window"] = True
-    settings["aircon_scenes"]["summer"] = ""  # No scene, force direct commands
     
     # Configure summer profile
     settings["summer"] = {
@@ -1008,35 +940,6 @@ def test_apply_state_updates_rejects_stolen_lock() -> None:
         service.apply_state_updates(last_error="stolen lock")
 
 
-@pytest.mark.parametrize(
-    ("action_key", "expected_mode"),
-    [("winter", 5), ("summer", 2), ("fan", 4)],
-)
-def test_trigger_scene_preserves_aircon_mode(
-    action_key: str, expected_mode: int
-) -> None:
-    """Une scène ne doit pas remettre assumed_aircon_mode à None."""
-    service, client, _settings_store, state_store = _build_service(
-        settings=_default_settings(),
-        temperature=20.0,
-    )
-
-    # Given/When: la scène correspondant au mode est exécutée
-    result = service._trigger_scene(
-        action_key,
-        f"scene-{action_key}",
-        "manual",
-        "on",
-        "test",
-        "",
-    )
-
-    # Then: le mode métier est conservé pour is_in_fan_mode et l'UI
-    assert result is True
-    assert client.run_scene_calls == [f"scene-{action_key}"]
-    assert state_store.read()["assumed_aircon_mode"] == expected_mode
-
-
 def test_missing_meter_still_records_history_snapshot(monkeypatch) -> None:
     """Une panne capteur ne doit pas créer un trou dans l'historique."""
     service, _client, _settings_store, _state_store = _build_service(
@@ -1084,7 +987,6 @@ def test_invalid_profile_configuration_returns_invalid_profile() -> None:
     # Then: the tick aborts with an explicit configuration error
     state = state_store.read()
     assert state["last_error"] == "Invalid profile configuration for mode: winter"
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
 
 
@@ -1104,7 +1006,6 @@ def test_invalid_temperature_thresholds_returns_invalid_thresholds() -> None:
     # Then: the invalid thresholds are reported and no action is sent
     state = state_store.read()
     assert state["last_error"] == "Invalid thresholds: min_temp > max_temp (winter)"
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
 
 
@@ -1130,7 +1031,6 @@ def test_unknown_mode_with_valid_profile_returns_invalid_mode() -> None:
     # Then: the unknown mode is rejected without any command
     state = state_store.read()
     assert state["last_error"] == "Unknown mode: spring"
-    assert client.run_scene_calls == []
     assert client.send_command_calls == []
 
 
@@ -1158,11 +1058,10 @@ def test_invalid_off_repeat_timestamp_clears_pending_task() -> None:
     assert state_store.read().get("pending_off_repeat") is None
 
 
-def test_fan_mode_direct_fallback_when_scene_is_missing() -> None:
-    # Given: fan mode enabled, no fan scene, and an aircon device id
+def test_fan_mode_sends_direct_setall_command() -> None:
+    # Given: fan mode enabled and an aircon device id
     settings = _default_settings()
     settings["fan_mode_during_window"] = True
-    settings["aircon_scenes"]["fan"] = ""
     service, client, _settings_store, state_store = _build_service(
         settings=settings,
         temperature=25.0,
@@ -1175,8 +1074,7 @@ def test_fan_mode_direct_fallback_when_scene_is_missing() -> None:
     # When: the temperature exceeds max_temp + hysteresis
     service.run_once()
 
-    # Then: a direct setAll fan command is sent as fallback
-    assert client.run_scene_calls == []
+    # Then: a direct setAll fan command is sent
     assert len(client.send_command_calls) == 1
     command = client.send_command_calls[0]
     assert command["command"] == "setAll"
